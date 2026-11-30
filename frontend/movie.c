@@ -62,7 +62,7 @@ ct_movie *movie_open(const char *path, movie_audio_fn output, void *user, char *
     if (!plm_has_headers(m->decoder)) goto failed;
     m->w = plm_get_width(m->decoder); m->h = plm_get_height(m->decoder);
     double fps = plm_get_framerate(m->decoder), par = plm_get_pixel_aspect_ratio(m->decoder);
-    why = "Video fora do limite do prototipo: ate 1280x720, 60 fps";
+    why = "O filme excede os limites de 1280x720 ou 60 fps";
     if (m->w <= 0 || m->h <= 0 || (m->w & 1) || (m->h & 1) || m->w > 1280 || m->h > 720 || fps <= 0 || fps > 60) goto failed;
     m->aspect = m->w * (par > 0 ? par : 1.0) / m->h;
     m->rgba = malloc((size_t)m->w * m->h * 4);
@@ -75,7 +75,8 @@ ct_movie *movie_open(const char *path, movie_audio_fn output, void *user, char *
     plm_set_video_decode_callback(m->decoder, video, m);
     plm_set_audio_decode_callback(m->decoder, audio, m);
     plm_set_audio_enabled(m->decoder, output && plm_get_num_audio_streams(m->decoder) > 0);
-    plm_set_audio_lead_time(m->decoder, 0.05);
+    /* Keep enough decoded audio for occasional slow 720p frame uploads. */
+    plm_set_audio_lead_time(m->decoder, 0.15);
     if (err && n) *err = 0;
     return m;
 failed:
@@ -104,13 +105,32 @@ int movie_height(const ct_movie *m) { return m->h; }
 double movie_aspect(const ct_movie *m) { return m->aspect; }
 unsigned movie_frames(const ct_movie *m) { return m->frames; }
 
+const movie_entry movie_catalog[MOVIE_CATALOG_COUNT] = {
+    { "Abertura", "abertura.mpg" },
+    { "Encontro no futuro", "m1_ds.mpg" },
+    { "Encontro na pré-história", "m2_ds.mpg" },
+    { "A Caverna Mágica", "m3_ds.mpg" },
+    { "Confronto no castelo", "m4_ds.mpg" },
+    { "Voo nos dáctilos", "m5_ds.mpg" },
+    { "Primeira viagem", "m6_ds.mpg" },
+    { "O sacrifício", "m7_ds.mpg" },
+    { "Casamento e créditos", "enosp1_ds.mpg" },
+    { "Epílogo", "enosp2_ds.mpg" }
+};
+
 int movie_find(const char *const *roots, int count, const char *name, char *out, size_t n)
 {
     if (!out || !n) return 0;
     *out = 0;
-    if (!name || (strcmp(name, "abertura.mpg") && strcmp(name, "teste.mpg"))) return 0;
+    if (!name || !roots) return 0;
+    int known = !strcmp(name, "teste.mpg");
+    for (int i = 0; !known && i < MOVIE_CATALOG_COUNT; i++)
+        known = !strcmp(name, movie_catalog[i].filename);
+    if (!known) return 0;
     for (int i = 0; i < count; i++) {
-        if (snprintf(out, n, "%s/CUTSCENES/%s", roots[i], name) >= (int)n) continue;
+        if (!roots[i] || !roots[i][0]) continue;
+        int written = snprintf(out, n, "%s/CUTSCENES/%s", roots[i], name);
+        if (written < 0 || (size_t)written >= n) continue;
         FILE *f = fopen(out, "rb");
         if (f) { fclose(f); return 1; }
     }

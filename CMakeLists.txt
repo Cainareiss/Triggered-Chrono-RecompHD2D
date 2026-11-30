@@ -99,7 +99,7 @@ target_include_directories(ct_snes_vendor PUBLIC third_party/snes third_party)
 # ---- runtime ----
 add_library(ct_runtime STATIC runtime/cpu.c runtime/bus.c runtime/battle_scene.c
     runtime/snes_adapter.c runtime/png.c runtime/wav.c runtime/hwlog.c
-    runtime/cycles.c runtime/replay.c runtime/resample.c
+    runtime/cycles.c runtime/replay.c runtime/resample.c runtime/story_movies.c
     runtime/spc700_host.cpp
     runtime/func_table.c runtime/module.c   # port: table indirection, game modules
     runtime/rumble.c   # port: simulated rumble
@@ -348,10 +348,17 @@ if(SDL2_FOUND)
     target_compile_definitions(ct_menu PUBLIC CT_VERSION="${CT_VERSION_STRING}")
     target_link_libraries(ct_menu PUBLIC ct_imgui ct_input ct_runtime ct_movies)
     target_compile_options(ct_menu PRIVATE ${CT_WARN})
+    add_executable(test_story_movies game/ct/test/test_story_movies.c game/ct/story_movies.c)
+    target_link_libraries(test_story_movies ct_sched ct_tables_empty)
+    target_compile_options(test_story_movies PRIVATE -UNDEBUG)
+    add_test(NAME story_movies COMMAND test_story_movies)
+    add_test(NAME story_movie_rom_commands COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_SOURCE_DIR}/game/ct/test/test_story_movie_rom.py $<TARGET_FILE:test_story_movies>)
+    set_tests_properties(story_movie_rom_commands PROPERTIES SKIP_RETURN_CODE 77)
     add_executable(test_movie test/test_movie.c)
     target_link_libraries(test_movie ct_movies)
     target_compile_options(test_movie PRIVATE -UNDEBUG)
-    add_executable(test_movie_player test/test_movie_player.c)
+    add_executable(test_movie_player test/test_movie_player.c test/movie_uploads.cpp)
     target_link_libraries(test_movie_player ct_menu ct_movies)
     target_compile_options(test_movie_player PRIVATE -UNDEBUG)
     add_test(NAME movie_fixtures COMMAND ${Python3_EXECUTABLE}
@@ -545,7 +552,7 @@ add_executable(test_world_camera game/ct/test/test_world_camera.c game/ct/world_
 target_include_directories(test_world_camera PRIVATE runtime)
 target_compile_options(test_world_camera PRIVATE ${CT_WARN} -UNDEBUG)
 add_test(NAME world_camera COMMAND test_world_camera)
-add_executable(test_cutscene_scene game/ct/test/test_cutscene_scene.c game/ct/scene.c)
+add_executable(test_cutscene_scene game/ct/test/test_cutscene_scene.c game/ct/scene.c game/ct/sprites.c)
 target_include_directories(test_cutscene_scene PRIVATE runtime game/ct)
 target_compile_options(test_cutscene_scene PRIVATE ${CT_WARN} -UNDEBUG)
 add_test(NAME cutscene_scene COMMAND test_cutscene_scene)

@@ -209,7 +209,9 @@
 #include "touch_gl.h"
 #include "qol.h"        /* port: quality of life (save states, fast-forward, ...) */
 #include "menu.h"
-#include "movie_player.h"       /* port: the in-game settings menu */
+#include "movie_player.h"
+#include "savestate.h"
+#include "story_movies.h"
 #include "settings.h"   /* port: the settings registry the menu shows */
 #include "padtest.h"    /* port: the controller test (--pad-test) */
 #include "rumble.h"     /* port: simulated rumble: the events */
@@ -378,8 +380,12 @@ static key_filter keys;
 static uint16_t live_buttons;
 static uint64_t perf_freq, next_frame;
 static int running = 1, fast, log_input, log_audio, log_music;
-static int movie_pending, movie_intro;
-static char movie_status[256] = "MPEG-1 + MP2 (.mpg), ate 720p; MP4/STR/DS ainda nao";
+static const char *movie_pending, *story_pending;
+static movie_story_state story_state;
+static int movie_intro, movie_selected, story_enabled = 1, story_supported;
+static int first_game_frame = 1;
+static int movie_available[MOVIE_CATALOG_COUNT], movie_found = -1;
+static char movie_status[256] = "MPEG-1 com áudio MP2, até 1280x720";
 static void qol_audio_restart(void);
 
 /* port: asset packs (frontend/packs, docs/ASSET-PACKS.md). They live in
@@ -784,6 +790,7 @@ static const ct_scene *scene_capture_now(void)
 
 static const ct_scene *scene_now(void)
 {
+    sched_set_flat_capture(hd2d_aspect() == HD2D_ASPECT_WIDE);
     return hd2d_wants_scene() ? scene_capture_now() : NULL;
 }
 
@@ -1053,7 +1060,7 @@ static int hd2d_key(SDL_Scancode sc)
         hd2d_set_aspect((hd2d_aspect() + 1) % HD2D_ASPECTS);
         settings_save();
         static const char *const msg[HD2D_ASPECTS] = {"Aspect: 4:3", "Aspect: pixel 8:7",
-                                                      "Aspect: stretch", "Aspect: 16:9 real (3D)"};
+                                                      "Aspect: stretch", "Proporção 16:9 adaptativa"};
         osd_show(msg[hd2d_aspect()]);
     } else {
         return 0;
@@ -1286,10 +1293,76 @@ static const char *renderer_status_text(void *u, char *buf, size_t n)
     return "HD-2D sem diorama: use Ativar diorama 3D";
 }
 #endif
+static int find_movie_file(const char *name, char *path, size_t n)
+{
+#ifdef CT_PS5
+    const char *roots[] = {"/data/ct-recomp", ps5_program_dir(), "/app0",
+                           "/mnt/usb0/ct-recomp", "/mnt/usb1/ct-recomp"};
+#else
+    const char *roots[] = {"."};
+#endif
+    return movie_find(roots, sizeof roots / sizeof roots[0], name, path, n);
+}
+static void refresh_movie_catalog(void *u)
+{
+    (void)u;
+    char path[4096];
+    movie_found = 0;
+    for (int i = 0; i < MOVIE_CATALOG_COUNT; i++) {
+        movie_available[i] = find_movie_file(movie_catalog[i].filename, path, sizeof path);
+        movie_found += movie_available[i];
+    }
+}
+static const char *movie_count_text(void *u, char *buf, size_t n)
+{
+    if (movie_found < 0) refresh_movie_catalog(u);
+    snprintf(buf, n, "%d de %d filmes encontrados", movie_found, MOVIE_CATALOG_COUNT);
+    return buf;
+}
+static int get_selected_movie(void *u) { (void)u; return movie_selected; }
+static void set_selected_movie(void *u, int v)
+{
+    (void)u;
+    if (v >= 0 && v < MOVIE_CATALOG_COUNT) movie_selected = v;
+}
+static const char *movie_option(void *u, int v, char *buf, size_t n)
+{
+    if (v < 0 || v >= MOVIE_CATALOG_COUNT) return "";
+    if (movie_found < 0) refresh_movie_catalog(u);
+    snprintf(buf, n, "%s%s", movie_catalog[v].title, movie_available[v] ? "" : " (ausente)");
+    return buf;
+}
+static int selected_movie_available(void *u)
+{
+    if (movie_found < 0) refresh_movie_catalog(u);
+    return movie_available[movie_selected];
+}
+static const char *selected_movie_filename(void *u, char *buf, size_t n)
+{
+    (void)u; (void)buf; (void)n; return movie_catalog[movie_selected].filename;
+}
 static void request_movie(void *u)
 {
-    movie_pending = (int)(intptr_t)u;
+    movie_pending = u ? (const char *)u : movie_catalog[movie_selected].filename;
     menu_close();
+}
+static void reset_story_movies(void)
+{
+    movie_story_reset(&story_state);
+    story_pending = NULL;
+}
+static void on_state_loaded(void)
+{
+    reset_story_movies();
+    first_game_frame = 0;
+}
+static int get_story_movies(void *u) { (void)u; return story_enabled; }
+static int story_movies_available(void *u) { (void)u; return story_supported; }
+static void set_story_movies(void *u, int v)
+{
+    (void)u;
+    story_enabled = !!v;
+    reset_story_movies();
 }
 static int get_movie_intro(void *u) { (void)u; return movie_intro; }
 static void set_movie_intro(void *u, int v) { (void)u; movie_intro = !!v; }
@@ -1297,7 +1370,7 @@ static const char *movie_status_text(void *u, char *buf, size_t n)
 {
     (void)u; (void)buf; (void)n; return movie_status;
 }
-static const char *const aspect_labels[HD2D_ASPECTS] = {"4:3", "Pixel 8:7", "Stretch", "16:9 real (3D experimental)"};
+static const char *const aspect_labels[HD2D_ASPECTS] = {"4:3", "Pixel 8:7", "Stretch", "16:9 adaptativo"};
 static const char *const dof_labels[3] = {"Off", "Low", "Full"},
                          *const dof_values[3] = {"off", "low", "full"};
 static int get_dof(void *u) { (void)u; return hd2d_dof(); }
@@ -1317,7 +1390,7 @@ static const char *wide_status_text(void *u, char *buf, size_t n)
     (void)u; (void)buf; (void)n;
     return hd2d_aspect() != HD2D_ASPECT_WIDE ? "Desativado" :
            hd2d_widescreen_active() ? "Ativo: cenário ampliado nas laterais" :
-           "4:3: aguardando mapa 3D compatível";
+           "4:3 para a cena atual";
 }
 static int get_aspect(void *u) { (void)u; return hd2d_aspect(); }
 static void set_aspect(void *u, int v) { (void)u; hd2d_set_aspect(v); }
@@ -1982,7 +2055,7 @@ static void set_audio_interp(void *u, int v) { (void)u; sched_set_audio_interp(v
 static const char *version_text(void *u, char *buf, size_t n)
 {
     (void)u;
-    snprintf(buf, n, "%s / UPDATE-r9", CT_VERSION);
+    snprintf(buf, n, "%s / UPDATE-r10", CT_VERSION);
     return buf;
 }
 static const char *license_text(void *u, char *buf, size_t n)
@@ -2071,12 +2144,12 @@ static void register_settings(void)
     settings_register(&(setting){.key = "aspect", .label = "Aspect", .category = "Look",
                                  .type = SETTING_ENUM, .options = aspect_labels,
                                  .count = HD2D_ASPECTS, .get = get_aspect, .set = set_aspect,
-                                 .help = "The picture's shape: a 4:3 TV, the console's own pixels (8:7), "
-                                         "Stretch fills the window. 16:9 real expands compatible 3D maps "
-                                         "horizontally with centred 4:3 UI; other scenes keep 4:3. (F3, L3)"});
+                                 .help = "Choose the original TV shape (4:3), native pixels (8:7), "
+                                         "stretch, or adaptive 16:9. Compatible scenes show more scenery "
+                                         "at the sides. The interface stays centred. (F3, L3)"});
     settings_register(&(setting){.label = "Widescreen real", .category = "Look",
         .type = SETTING_INFO, .text = wide_status_text,
-        .help = "Experimental: amplia mapas 3D compatíveis. Batalhas, cenas especiais e mapas estreitos permanecem em 4:3. Sprites ainda dependem da área desenhada pelo jogo original."});
+        .help = "Amplia as laterais quando há cenário disponível. O indicador mostra a proporção usada no último quadro do jogo."});
     settings_register(&(setting){.label = "3D camera", .category = "Look", .type = SETTING_INFO,
                                  .flags = SETTING_HEADING});
     settings_register(&(setting){.key = "cam_tilt", .label = "Camera tilt", .category = "Look",
@@ -2245,17 +2318,30 @@ static void register_settings(void)
         .run = run_rumble_test, .enabled = rumble_is_on,
         .help = "A short pulse on every controller in play, at the strength set."});
 
-    settings_register(&(setting){.label="Estado dos filmes",.category="Filmes",
-        .type=SETTING_INFO,.text=movie_status_text});
-    settings_register(&(setting){.label="Reproduzir clipe de teste",.category="Filmes",
-        .type=SETTING_ACTION,.run=request_movie,.user=(void *)(intptr_t)2,
-        .help="Reproduz CUTSCENES/teste.mpg. X pausa; Circulo ou Options pula. O jogo fica parado."});
-    settings_register(&(setting){.label="Reproduzir abertura",.category="Filmes",
-        .type=SETTING_ACTION,.run=request_movie,.user=(void *)(intptr_t)1,
-        .help="Procura CUTSCENES/abertura.mpg. MPEG-1 com audio MP2, ate 1280x720. Nao basta renomear MP4."});
+    settings_register(&(setting){.label="Filmes instalados",.category="Filmes",
+        .type=SETTING_INFO,.text=movie_count_text,
+        .help="Copie os arquivos .mpg para CUTSCENES na pasta do jogo."});
+    settings_register(&(setting){.label="Escolher filme",.category="Filmes",
+        .type=SETTING_ENUM,.flags=SETTING_NO_SAVE,.count=MOVIE_CATALOG_COUNT,
+        .get=get_selected_movie,.set=set_selected_movie,.option=movie_option});
+    settings_register(&(setting){.label="Reproduzir filme",.category="Filmes",
+        .type=SETTING_ACTION,.run=request_movie,.text=selected_movie_filename,
+        .enabled=selected_movie_available,
+        .help="X pausa ou continua. Círculo ou Options pula o filme."});
+    settings_register(&(setting){.label="Atualizar lista",.category="Filmes",
+        .type=SETTING_ACTION,.run=refresh_movie_catalog,
+        .help="Procura novamente os arquivos na pasta CUTSCENES."});
     settings_register(&(setting){.key="movie_intro",.label="Abertura ao iniciar partida",.category="Filmes",
         .type=SETTING_BOOL,.get=get_movie_intro,.set=set_movie_intro,
-        .help="Opcional, desativado por padrao. Reproduz abertura.mpg antes do primeiro quadro; nao ao retomar um save."});
+        .help="Reproduz abertura.mpg ao iniciar o jogo do começo."});
+    settings_register(&(setting){.key="movie_story",.label="Filmes durante a história",.category="Filmes",
+        .type=SETTING_BOOL,.get=get_story_movies,.set=set_story_movies,.enabled=story_movies_available,
+        .help="Reproduz os filmes instalados nos eventos reconhecidos desta versão do jogo."});
+    settings_register(&(setting){.label="Reproduzir clipe de teste",.category="Filmes",
+        .type=SETTING_ACTION,.run=request_movie,.user=(void *)"teste.mpg",
+        .help="Reproduz o arquivo de diagnóstico CUTSCENES/teste.mpg."});
+    settings_register(&(setting){.label="Estado do reprodutor",.category="Filmes",
+        .type=SETTING_INFO,.text=movie_status_text});
 
     /* Co-op */
     settings_register(&(setting){
@@ -3010,6 +3096,7 @@ static void menu_test_tick(void)
 static void menu_run(long f)
 {
     long frames_at = sched_frame_count();
+    movie_found = -1; /* refresh lazily when the Filmes tab is opened */
     long ticks = 0;
     int loaded = 0;
     fprintf(stderr, "ct_sdl: frame %ld: menu open\n", f);
@@ -3057,43 +3144,53 @@ static void menu_run(long f)
 static int movie_present(const uint8_t *rgba, int w, int h, double aspect, void *u)
 {
     (void)u;
-    if (menu_draw_movie(rgba,w,h,aspect)) return -1;
-    if (hd2d_mode) SDL_GL_SwapWindow(win); else SDL_RenderPresent(ren);
+    if (menu_draw_movie(rgba, w, h, aspect)) return -1;
+    if (hd2d_mode)
+        SDL_GL_SwapWindow(win);
+    else
+        SDL_RenderPresent(ren);
     return 0;
 }
-static void play_requested_movie(void)
+static void play_requested_movie(const char *name, int automatic)
 {
-    int which = movie_pending; movie_pending = 0;
-    const char *name = which == 2 ? "teste.mpg" : "abertura.mpg";
     char path[4096];
-#ifdef CT_PS5
-    mkdir("/data/ct-recomp",0777);
-    mkdir("/data/ct-recomp/CUTSCENES",0777);
-    const char *roots[] = {"/data/ct-recomp",ps5_program_dir(),"/app0",
-                           "/mnt/usb0/ct-recomp","/mnt/usb1/ct-recomp"};
-#else
-    mkdir("CUTSCENES",0777);
-    const char *roots[] = {"."};
-#endif
-    if (!movie_find(roots,sizeof roots/sizeof roots[0],name,path,sizeof path)) {
-        snprintf(movie_status,sizeof movie_status,"Arquivo ausente: CUTSCENES/%s",name);
-        osd_show(movie_status); return;
+    if (!find_movie_file(name, path, sizeof path)) {
+        movie_found = -1;
+        snprintf(movie_status, sizeof movie_status, "Arquivo ausente: CUTSCENES/%s", name);
+        if (!automatic) osd_show(movie_status);
+        return;
     }
     rumble_out_stop_all();
     bindings_keys_release();
-    movie_host h={win,hd2d_mode?NULL:ren,audio,
-        mute_run || (mute_unfocused && !focused) ? 0 : volume,movie_present,NULL};
+    qol_ffwd_set(0);
+    movie_host h = {
+        .window = win, .renderer = hd2d_mode ? NULL : ren, .audio = audio,
+        .volume = mute_run || (mute_unfocused && !focused) ? 0 : volume,
+        .draw = movie_present
+    };
     long before = sched_frame_count();
-    int result = movie_play(&h,path,movie_status,sizeof movie_status);
+    int result = movie_play(&h, path, movie_status, sizeof movie_status);
     menu_movie_release();
-    if (result >= 0) snprintf(movie_status,sizeof movie_status,"%s",result==1?"Filme pulado":result==2?"Reproducao encerrada":"Filme concluido");
-    fprintf(stderr,"cutscenes: game frame before=%ld after=%ld; %s\n",before,sched_frame_count(),movie_status);
-    if (result==2) running=0;
-    qol_audio_restart();
-    menu_hold_mask=1;
-    focused=(SDL_GetWindowFlags(win)&SDL_WINDOW_INPUT_FOCUS)!=0;
+    if (result >= 0) {
+        const char *message = result == 1 ? "Filme pulado" :
+                              result == 2 ? "Reprodução encerrada" : "Filme concluído";
+        snprintf(movie_status, sizeof movie_status, "%s", message);
+    }
+    fprintf(stderr, "cutscenes: game frame before=%ld after=%ld; %s\n",
+            before, sched_frame_count(), movie_status);
+    if (result != -1) qol_audio_restart();
+    if (result == 2) {
+        running = 0;
+        return;
+    }
+    key_filter_init(&keys); /* key releases delivered to the movie bypassed the game */
+    menu_hold_mask = 1;
+    focused = (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) != 0;
     poll_input(sched_frame_count());
-    next_frame=SDL_GetPerformanceCounter(); pace.last=0;
+    /* A recording already contains the input for this upcoming game frame. */
+    if (!rec.f) set_input(sched_frame_count() + 1);
+    next_frame = SDL_GetPerformanceCounter();
+    pace.last = 0;
     osd_show(movie_status);
 }
 
@@ -3393,7 +3490,7 @@ static int open_window(const char *title, int scale, int fullscreen)
     }
     choose_pacing();
     {   /* port: the menu draws over this window (set up when first opened) */
-        menu_host mh = {win, hd2d_mode ? NULL : ren, gl_es, APP_NAME, CT_VERSION " / UPDATE-r9"};
+        menu_host mh = {win, hd2d_mode ? NULL : ren, gl_es, APP_NAME, CT_VERSION " / UPDATE-r10"};
         menu_init(&mh);
         menu_ready = 1;
         cursor_shown = !game_mode;
@@ -4021,6 +4118,7 @@ int main(int argc, char **argv)
     actions_set_message(osd);
     actions_set_trace(log_action);
     actions_set_handler(ACTION_MENU, menu_action, NULL);   /* port: the menu (menu.h) */
+    story_supported = movie_story_supported(savestate_rom_sha1());
     menu_game_id = game_id;
     atexit(menu_report);
     use_glyphs_of(pad);
@@ -4083,7 +4181,7 @@ int main(int argc, char **argv)
 
     {   /* port: QOL (qol.h): save states, resume, fast-forward, ... */
         static const qol_host qh = {qol_shot, qol_audio_restart, present_now, qol_poll,
-                                    qol_pacing_reset, settings_save};
+                                    qol_pacing_reset, settings_save, on_state_loaded};
         qol_init(&qh, game_id, game_mode, hd2d_mode, !no_save, recording, scripted);
     }
     key_filter_init(&keys);
@@ -4091,17 +4189,25 @@ int main(int argc, char **argv)
     perf_freq = SDL_GetPerformanceFrequency();
     pace.last = 0;   /* port: the setup screens' time is not a frame */
     next_frame = SDL_GetPerformanceCounter();
-    poll_input(sched_frame_count());   /* port: a loaded state's frame (QOL), else 0 */
+    /* When the resume prompt is up, qol_idle polls the response and applies
+       its pending load together, before the opening film is considered. */
+    if (!qol_paused()) poll_input(sched_frame_count());
     set_input(sched_frame_count() + 1);
     /* Everything per frame happens in on_frame, at the frame edge; this
        loop only keeps the scheduler running. port: QOL pauses it (qol_idle)
        and saves and loads states between frames. */
-    if (movie_intro && sched_frame_count()==0) movie_pending=1;
 #ifdef CT_PS5
     mkdir("/data/ct-recomp/CUTSCENES",0777);
+#else
+    mkdir("CUTSCENES",0777);
 #endif
     while (running && (frames < 0 || sched_frame_count() < frames)) {
-        if (movie_pending) { play_requested_movie(); continue; }
+        if (movie_pending) {
+            const char *name = movie_pending;
+            movie_pending = NULL;
+            play_requested_movie(name, 0);
+            continue;
+        }
         if (menu_is_open()) {   /* port: the menu (menu.h): the game waits */
             menu_run(sched_frame_count());
             continue;
@@ -4111,8 +4217,21 @@ int main(int argc, char **argv)
             qol_idle();
             continue;
         }
+        if (first_game_frame) {
+            first_game_frame = 0;
+            if (movie_intro && sched_frame_count() == 0)
+                story_pending = movie_catalog[0].filename;
+        }
+        if (story_pending) {
+            const char *name = story_pending;
+            story_pending = NULL;
+            play_requested_movie(name, 1);
+            continue;
+        }
         sched_run_frame();
-        qol_after_frame();
+        if (story_enabled && story_supported)
+            story_pending = movie_story_step(&story_state, bus_wram(), sched_frame_count());
+        qol_after_frame(); /* a successful load invalidates any queued event */
         if (padtest_tick(menu_opened_count())) {   /* port: every control checked */
             set_exit_reason("pad test: every control works");
             running = 0;

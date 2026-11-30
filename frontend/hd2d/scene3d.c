@@ -296,6 +296,13 @@ static void find_room(build_ctx *c)
     }
 }
 
+int s3d_room_contains_cell(int x, int y)
+{
+    return ctx_ok && x >= 0 && y >= 0 && x < MAXC && y < MAXC &&
+           x < ctx.s->map_w && y < ctx.s->map_h &&
+           ctx.room[y][x] && !ctx.empty[y][x];
+}
+
 int s3d_room_matches(const ct_scene *s)
 {
     return ctx_ok && ctx.s == s && (s->mode == CT_SCENE_FIELD || s->mode == CT_SCENE_BATTLE) &&
@@ -1044,6 +1051,68 @@ static void emit_image_grid(s3d_mesh *m, const s3d_sprite_image *im, int e,
                      im->hflip, im->vflip);
 }
 
+/* A field object may leave OAM while its sprite and animation remain in the
+   game's object table. Show its decoded frame only in the newly visible side,
+   on the floor of the active room. The console owns every on-screen piece. */
+static void emit_side_actor(const ct_scene *s, const s3d_params *p, const s3d_view *v,
+                            s3d_mesh *m, int obj)
+{
+    if (!v || !v->upload_pose || v->reference_width <= 0 || v->reference_width >= v->w ||
+        s->mode != CT_SCENE_FIELD || (s->flags & (CT_SCENE_SCRIPTED | CT_SCENE_EXACT_2D)))
+        return;
+    const ct_scene_object *o = &s->object[obj];
+    int sx = o->x - s->camera_x, sy = o->y - s->camera_y;
+    int cx = div_floor16(o->x), cy = div_floor16(o->y);
+    if ((sx >= 0 && sx < 256) || ctx.s != s || !s3d_room_contains_cell(cx, cy) ||
+        ctx.solid[cy][cx] || ctx.raised[cy][cx] ||
+        (s->cells[cy * CT_SCENE_MAX_CELLS + cx].flags & CT_CELL_OVERHEAD))
+        return;
+    ct_scene_pose pose;
+    if (ct_scene_drawable_pose_of(obj, &pose, NULL, 0))
+        return;
+    s3d_sprite_image im = {.tile = S3D_POSE_ATLAS, .x = sx - pose.origin_x,
+                           .y = sy - pose.origin_y, .w = pose.w, .h = pose.h,
+                           .hflip = pose.hflip, .vflip = pose.vflip};
+    float foot[3] = {(float)o->x, 0.0f, (float)o->y};
+    sprite_grid g = {0};
+    if (!sprite_grid_at(v, p, foot, (float)sx, (float)sy, &g))
+        return;
+    float left = g.ox + im.x * g.kx, right = left + im.w * g.kx;
+    float top = g.oy + im.y * g.ky, bottom = top + im.h * g.ky;
+    float margin = 0.5f * (v->w - v->reference_width);
+    if (right <= 0 || left >= v->w || bottom <= 0 || top >= v->h)
+        return;
+    /* Keep the original composition pixel-identical even when a broad pose
+       straddles its edge, or the user rotates the camera. */
+    float clipped_left = sx < 0 ? left : fmaxf(left, v->w - margin);
+    float clipped_right = sx < 0 ? fminf(right, margin) : right;
+    if (clipped_left >= clipped_right)
+        return;
+    int atlas_x, atlas_y;
+    if (!v->upload_pose(obj, &pose, &atlas_x, &atlas_y))
+        return;
+    float u0 = (clipped_left - left) / g.kx, u1 = (clipped_right - left) / g.kx;
+    /* Normal cards sit up to S3D_CARD_FRONT pixels above the floor. With
+       the camera overhead the billboard would otherwise be coplanar with
+       the floor (or behind its front tile) and lose the depth test. */
+    float depth = g.depth - (p->cards ? S3D_CARD_FRONT + 1.0f : 1.0f);
+    if (depth <= v->near)
+        return;
+    float c[4][3];
+    for (int k = 0; k < 4; k++)
+        sprite_unproject(v, k & 1 ? clipped_right : clipped_left, k & 2 ? bottom : top,
+                         depth, c[k]);
+    int first = m->nv;
+    if (s3d_emit_corners(m, c, S3D_POSE_ATLAS | S3D_OBJ |
+                         (uint32_t)S3D_N_SPRITE << S3D_NORMAL_SHIFT, 0, 0))
+        return;
+    for (int k = 0; k < 4; k++) {
+        float u = k & 1 ? u1 : u0;
+        m->v[first + k].u = atlas_x + (im.hflip ? im.w - u : u);
+        m->v[first + k].v = (float)(atlas_y + (((k >> 1) ^ !!im.vflip) ? im.h : 0));
+    }
+}
+
 static int build_sprites_pass(const ct_scene *s, const s3d_params *p, const s3d_view *v,
                            s3d_mesh *m)
 {
@@ -1083,8 +1152,11 @@ static int build_sprites_pass(const ct_scene *s, const s3d_params *p, const s3d_
     }
     for (int k = 0; k < s->n_objects && k < CT_SCENE_MAX_OBJECTS; k++) {
         const ct_scene_object *o = &s->object[k];
-        if (!o->n_pieces)
+        if (!all_ok[k]) {
+            if (spr_pass == 0)
+                emit_side_actor(s, p, v, m, k);
             continue;
+        }
         int group_bottom = -100000;
         if (all_ok[k]) {
             int *a = all_box[k], area = (a[2] - a[0]) * (a[3] - a[1]), best = 0;

@@ -1,61 +1,24 @@
-# r9 — protótipo de widescreen verdadeiro
+# Widescreen no PS5
 
-Ativação: **Visual → HD-2D diorama 3D** (ou o preset 3D leve), depois
-**Proporção da tela → 16:9 real (3D experimental)**. A linha **Widescreen real**
-mostra se o cenário foi ampliado ou se está em 4:3. A escolha é salva no mesmo
-settings.ini, como `aspect=3`; os valores anteriores 0/1/2 permanecem iguais.
-CLI: `--hd2d --preset hd2d3d --aspect wide`.
+No menu **Visual**, selecione o renderizador **HD-2D** e depois **Proporção da tela → 16:9 adaptativo**. Se a troca de renderizador pedir reinício, feche e abra o jogo. A linha **Widescreen real** informa a composição do último quadro. A configuração continua usando `aspect=3`. No computador, use `--hd2d --aspect wide`.
 
-## Comportamento
+## O que aparece nas laterais
 
-- Nos mapas 3D compatíveis, o frustum aumenta nas laterais, conservando distância
-  da câmera, campo vertical e densidade dos sprites da visão 4:3 de mesma altura.
-  Em uma tela 16:9, isso oferece 33% mais largura de cenário, não zoom ou Stretch.
-- Em uma janela 16:10, a expansão ocupa a largura disponível; telas mais largas
-  que 16:9 mantêm barras. Não há corte vertical para forçar 16:9.
-- HUD, diálogos, texto HD e painéis refeitos continuam na área central 4:3.
-- A câmera respeita os limites da área conectada e pode deslocar-se lateralmente
-  perto das bordas. A expansão não altera colisões, movimento ou lógica do jogo.
-- O gate de correspondência com o console continua obrigatório. A expansão só
-  entra após terminar a transição segura para 3D. Incompatibilidade volta
-  imediatamente para 4:3, sem tentar esticar o quadro de fallback.
-- Esticar permanece uma opção independente. No modo real, as barras de fallback
-  são pretas; não usam cópias borradas do cenário.
+- Nos campos 2D compatíveis, o renderizador lê os ladrilhos e as paletas do mapa. O centro mantém a composição do jogo. O limite de cômodo impede que a extensão revele o interior do quarto vizinho.
+- Em batalhas HD-2D compatíveis, cada camada de cenário ativa precisa ter um mapa horizontal de 512 pixels. Palcos de 256 pixels manteriam o mesmo cenário repetido ao dar a volta. Eles ficam em 4:3.
+- Nos dioramas de campo e do mapa-múndi compatíveis, a câmera amplia o campo de visão horizontal. A altura e a escala de referência permanecem as da visão 4:3. Em uma tela 16:9, o ganho máximo é de um terço na largura.
+- A interface, os diálogos e os painéis usam a região central original. Os filmes têm proporção própria e o pacote de 960 × 720 usa 4:3.
 
-## Cobertura e limites
+## Quando o jogo usa 4:3
 
-Este é um **protótipo de cenário 3D**, não widescreen completo do jogo.
+A composição precisa coincidir com o quadro exibido pelo console emulado e haver informação de mapa para as margens. Quartos estreitos, cenas roteirizadas, alguns efeitos de cor e palcos sem dados laterais usam a apresentação original. O renderizador SDL básico também usa 4:3 quando essa opção está selecionada. Em uma tela mais larga que 16:9, a expansão para em 16:9.
 
-- Campos amplos e mapa-múndi reconstruído podem expandir.
-- Quartos estreitos, cenas roteirizadas, Mode 7, batalhas, diagnósticos e trechos
-  que requerem composição exata continuam em 4:3. Os presets puramente 2D também.
-- NPCs, inimigos e efeitos ainda dependem dos sprites que o jogo emite na OAM.
-  Um objeto que o jogo oculta fora dos 256 pixels originais pode aparecer apenas
-  ao entrar nessa área. A próxima etapa é exportar poses fora da tela; não foi
-  inventado um sprite para preencher essa lacuna.
-- Mudanças 4:3/16:9 ao entrar em uma cena incompatível são intencionais.
-- Filmes permanecem em 4:3, inclusive a versão 960×720 escolhida por Cainã.
+Os testes automatizados de OpenGL comparam o centro e leem os pixels das margens. Exercitam também a troca de paleta, os limites dos mapas, a interface e o retorno a 4:3. A cobertura varia por cena. A medição de desempenho em 1080p e 4K depende do PS5 físico.
 
-O gate do mapa-múndi também passa a usar o stride correto de 256 tiles por
-linha; antes usava os 128 tiles dos campos e podia rejeitar uma cena correta.
-O teste de linhas alternadas falhou antes dessa correção e passou depois.
+## Conferência com a ROM brasileira
 
-## Validação
+Na entrada da Feira do Milênio (mapa `005`) e na praça do sino (`1B7`), o renderer OpenGL abriu as laterais nos três visuais testados. No diorama, o jogo pode usar composição plana quando a cena exige. O modo plano também consulta rolagem, brilho e mistura de cores linha por linha. Nas margens, as poses disponíveis dos NPCs respeitam a visibilidade definida pelo roteiro.
 
-`test_widescreen` usa OpenGL real com leitura dos pixels de uma cena sintética:
-verifica que um tile fora da vista original aparece, que a geometria central e o
-HUD mantêm posição/tamanho, que texto HD e painéis não alargam e que a escala de
-renderização de 67% mantém a interface. Exercita o caminho do mapa-múndi e os
-fallbacks para cenas exatas, efeitos de cor, cenas roteirizadas, 2D, batalhas e
-mapas estreitos. Os outros testes de cena, filme e configurações continuam.
+Na praça, o teste comparou a margem esquerda antecipada com a imagem que o próprio SNES emulado revelou 48 quadros depois, ao caminhar para a esquerda. Em 8.316 pontos amostrados, 95,23% coincidiram com tolerância de 12 níveis por canal. Na outra direção, a margem direita coincidiu em 97,31% com a região que o console havia mostrado 48 quadros antes. O controle com a imagem espelhada para a margem esquerda coincidiu em 9,31%. O movimento de personagens e a animação das peças podem mudar os pixels entre os dois instantes.
 
-Ainda precisa de teste físico PS5 em mapas reais, NPCs nas margens, salas,
-transições e diferentes resoluções. Compilação nativa e testes sintéticos não
-comprovam que o jogo inteiro já funciona em widescreen nem resolvem, por si,
-o problema de boot anteriormente relatado.
-
-Resultado local do r9: 9 verificações CTest passaram (filmes, widescreen,
-HD-2D, configurações, cenas e separação entre motor/jogo). Os testes de
-widescreen e HD-2D também passaram com ASan/UBSan; detecção de vazamentos
-ficou desligada pela limitação do executor. A compilação nativa PS5 com
-LLVM 19 concluiu com 332 imports de 9 módulos e validação SELF/apresentação.
+Comparando 4:3 e 16:9 **no mesmo instante**, o centro de 480 × 360 no visual Original coincidiu em mais de 99,97% dos pixels nas duas áreas. Os demais variaram até um nível por canal. Com iluminação HD-2D, a luz do cenário adicional também influencia as bordas do centro. Na caminhada da praça, o 16:9 manteve-se ativo por 705 quadros seguidos após a estabilização. O quarto, o trecho do mapa-múndi e a batalha de Gato mantiveram 4:3. Na luta foram 1.000 quadros observados em cada visual. A extensão em batalha foi verificada em um cenário de teste com páginas horizontais distintas na memória de vídeo.

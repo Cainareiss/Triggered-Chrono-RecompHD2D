@@ -6,6 +6,7 @@
  * frame's 8x8 tiles into a WRAM staging buffer, DMAs them to the object's
  * VRAM slot, and writes four (or eight) 16x16 OAM entries. This does the
  * same assembly straight from the source graphics, for any object. */
+#include <limits.h>
 #include <string.h>
 
 #include "bus.h"
@@ -220,11 +221,26 @@ int ct_sprite_frame_indexed(int obj, uint8_t *idx, int max, ct_sprite_info *s)
 int ct_sprite_frame(int obj, uint8_t *rgba, int max, ct_sprite_info *s)
 {
     static uint8_t idx[CT_SPRITE_MAX_SIDE * CT_SPRITE_MAX_SIDE];
+    if (max == INT_MIN)
+        return -1;
+    int checked = max < 0;
+    if (checked)
+        max = -max;
     if (ct_sprite_frame_indexed(obj, idx, max < (int)sizeof idx ? max : (int)sizeof idx, s))
         return -1;
+    unsigned o = 2 * (unsigned)obj;
+    int active = (w8(OBJ_ACTIVE + o) & 0x80) != 0;
+    if (checked && active) {
+        unsigned slot = (w8(OBJ_PAL_SLOT + o) >> 1) & 7;
+        for (unsigned c = 1; c <= 15; c++)
+            s->palette[c] = (uint16_t)(w16(CGRAM_SHADOW + 2 * (128 + 16 * slot + c)) & 0x7FFF);
+    }
+    int need_slot_colors = checked && !active;
     for (int k = 0; k < s->w * s->h; k++) {
         uint8_t *d = rgba + 4 * k;
         unsigned c = idx[k], col = s->palette[c];
+        if (need_slot_colors && c > 12)
+            return -1;  /* the object has no live slot for these three colors */
         unsigned r = col & 31, g = col >> 5 & 31, b = col >> 10 & 31;
         d[0] = (uint8_t)(r << 3 | r >> 2);
         d[1] = (uint8_t)(g << 3 | g >> 2);

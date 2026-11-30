@@ -17,23 +17,11 @@ int ct_world_scene(ct_scene *out)
     return -1;
 }
 
-int ct_sprite_describe(int obj, ct_sprite_info *info)
-{
-    (void)obj;
-    (void)info;
-    return -1;
-}
-
-int ct_sprite_frame(int obj, uint8_t *rgba, int max, ct_sprite_info *info)
-{
-    (void)obj;
-    (void)rgba;
-    (void)max;
-    (void)info;
-    return -1;
-}
+static uint8_t rom[CT_ROM_SIZE];
+const uint8_t *bus_rom(void) { return rom; }
 
 int ct_game_scene(ct_scene *out);
+int ct_game_pose(int obj, ct_scene_pose *out, uint8_t *rgba, int max);
 
 static void nmi(const uint8_t vector[4])
 {
@@ -75,6 +63,36 @@ int main(void)
     assert(ct_game_scene(&s) == 0);
     assert(s.mode == CT_SCENE_FIELD && !(s.flags & CT_SCENE_SCRIPTED) && !s.wrap);
 
+    /* Slot zero is empty. The renderer addresses the surviving object as
+       index zero; draw permission belongs to its actual WRAM slot one. */
+    wram[0x12000] = 2;
+    wram[0x1100] = 0x80;
+    wram[0x1102] = 4;              /* NPC */
+    wram[0x1782] = 3;              /* fixed frame zero */
+    wram[0x1202] = 0xC0;           /* tiles in ROM */
+    wram[0x1302] = 0x7F;           /* four overlapping 16x16 pieces in WRAM */
+    rom[0] = 0x80;                 /* first texel is palette entry one */
+    rom[0x240000] = 0x1F;          /* red */
+    assert(ct_game_scene(&s) == 0 && s.n_objects == 1);
+    ct_scene_pose pose;
+    assert(ct_game_pose(0, &pose, NULL, 0) == 0);
+    assert(ct_game_pose(0, &pose, NULL, -1) < 0);
+    wram[0x1A83] = 1;
+    assert(ct_game_pose(0, &pose, NULL, -1) == CT_POSE_DRAWABLE);
+    assert(pose.w == 16 && pose.h == 16);
+    uint8_t rgba[16 * 16 * 4];
+    assert(ct_game_pose(0, &pose, rgba, -256) == CT_POSE_DRAWABLE);
+    assert(rgba[0] == 255 && !rgba[1] && !rgba[2] && rgba[3] == 255 && !rgba[7]);
+    assert(ct_game_pose(0, &pose, rgba, -255) < 0);
+    rom[16] = rom[17] = 0x80;      /* first texel now uses slot-specific color 13 */
+    assert(ct_game_pose(0, &pose, rgba, -256) < 0);
+    wram[0x0F02] = 0x80;           /* when a slot exists, use its real color */
+    wram[0x2000 + 2*(128 + 13) + 1] = 0x7C;
+    assert(ct_game_pose(0, &pose, rgba, -256) == CT_POSE_DRAWABLE);
+    assert(!rgba[0] && !rgba[1] && rgba[2] == 255 && rgba[3] == 255);
+    wram[0x1A83] = 0x81;
+    assert(ct_game_pose(0, &pose, NULL, -1) < 0);
+    assert(ct_game_pose(0, &pose, NULL, 0) == 0);
     wram[0x0138] = 1;
     assert(ct_game_scene(&s) == 0);
     assert(s.mode == CT_SCENE_FIELD && (s.flags & CT_SCENE_SCRIPTED));

@@ -80,6 +80,7 @@ int ct_battle_scene_capture(ct_scene *s, const Ppu *p)
     /* Clear stale exploration data even when the snapshot is rejected. */
     s->map_w = s->map_h = 0; s->n_objects = 0; s->player = 0xff;
     s->cells = NULL;
+    s->flags &= (uint8_t)~CT_SCENE_BATTLE_WIDE;
     memset(s->layer, 0, sizeof s->layer);
     if (!p || s->mode != CT_SCENE_BATTLE || !s->oam || !s->vram ||
         p->mode != 1 || p->forcedBlank || !(p->screenEnabled[0] & 3) ||
@@ -88,9 +89,11 @@ int ct_battle_scene_capture(ct_scene *s, const Ppu *p)
     unsigned hx = p->bgLayer[first].hScroll & 7u;
     unsigned vy = (p->bgLayer[first].vScroll + 1u) & 7u;
     uint32_t hash = 2166136261u;
+    int wide = 1;
     for (int l = 0; l < 2; l++) {
         const BgLayer *b = &p->bgLayer[l];
         if (!(p->screenEnabled[0] & (1 << l))) continue;
+        if (!b->tilemapWider) wide = 0;
         /* A shared fine scroll is required by ct_scene's single camera. */
         if (b->bigTiles || (b->hScroll & 7u) != hx ||
             ((b->vScroll + 1u) & 7u) != vy) return 0;
@@ -116,6 +119,7 @@ int ct_battle_scene_capture(ct_scene *s, const Ppu *p)
     memset(cells, 0, sizeof cells);
     for (int y = 0; y < MH; y++)
         for (int x = 0; x < MW; x++) cells[y * CT_SCENE_MAX_CELLS + x].cls = CT_CELL_FLOOR;
+    if (wide) s->flags |= CT_SCENE_BATTLE_WIDE;
     s->map_w = MW; s->map_h = MH; s->cells = cells; s->map_generation = generation;
     return 1;
 }

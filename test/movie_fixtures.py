@@ -24,3 +24,11 @@ for name, codec, size, sound in [("valid", "mpeg1video", "320x240", True),
 (root / "truncated.mpg").write_bytes((root / "valid.mpg").read_bytes()[:20])
 (root / "CUTSCENES").mkdir(exist_ok=True)
 shutil.copyfile(root / "valid.mpg", root / "CUTSCENES/teste.mpg")
+
+# A second installation has the entire catalog; the first overrides scene 1.
+extra = root / "second" / "CUTSCENES"
+extra.mkdir(parents=True, exist_ok=True)
+for name in ["abertura", *(f"m{i}_ds" for i in range(1, 8)), "enosp1_ds", "enosp2_ds"]:
+    shutil.copyfile(root / "valid.mpg", extra / (name + ".mpg"))
+shutil.copyfile(root / "silent.mpg", root / "CUTSCENES/m1_ds.mpg")
+(root / "CUTSCENES/unknown.mpg").touch()

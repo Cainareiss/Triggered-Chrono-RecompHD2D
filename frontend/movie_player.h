@@ -12,7 +12,8 @@ typedef struct {
     void *user;
 } movie_host;
 /* Caller must be between game frames. Does not run or load game state.
-   Returns 0 EOF, 1 skipped, 2 quit, -1 error. Restores audio pause state,
-   clears movie samples on exit; caller resets game audio pacing afterward. */
+   Returns 0 on EOF, 1 on skip and 2 on quit. An open failure (-1) leaves
+   game audio untouched. On playback failure (-2), the caller must restart
+   game audio pacing, as it does after EOF or skip. */
 int movie_play(const movie_host *host, const char *path, char *error, size_t n);
 #endif

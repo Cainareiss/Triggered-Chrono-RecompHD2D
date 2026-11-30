@@ -1,19 +1,19 @@
-PROTOTIPO DE FILMES — CT5 r8
+CT5 HD-2D r10 — Filmes
 
-No menu do jogo, abra Filmes > Reproduzir clipe de teste.
-teste.mpg é um padrão de cores em movimento com tom de áudio, criado para
-diagnóstico. Não é um filme de Chrono Trigger.
+Copie os dez arquivos .mpg da sua conversão 720p para
+/data/ct-recomp/CUTSCENES/ no PS5. O caminho da abertura deve terminar
+em CUTSCENES/abertura.mpg, com apenas uma pasta CUTSCENES.
 
-Sua abertura deve se chamar abertura.mpg e conter vídeo MPEG-1 e áudio MP2.
-Limite inicial: 1280x720, até 60 fps. Também aceita vídeo sem áudio.
-MP4/H.264, MPEG-2 e arquivos brutos STR/DS ainda não são suportados.
-Renomear a extensão não converte o conteúdo.
+Abra o menu Filmes e selecione Atualizar lista. Com os dez arquivos,
+Filmes instalados mostra 10 de 10. Em Escolher filme, selecione um
+título e use Reproduzir filme. X pausa ou continua. Círculo ou Options pula.
 
-Você pode copiar arquivos diretamente pelo FTP para /data/ct-recomp/CUTSCENES.
-Essa pasta tem prioridade e sobrevive à troca da pasta do aplicativo.
-X pausa/continua. Círculo ou Options pula. Teclado: espaço pausa; Esc pula.
-O jogo e o MSU ficam parados durante a reprodução.
+Os nomes reconhecidos são abertura.mpg, m1_ds.mpg a m7_ds.mpg,
+enosp1_ds.mpg e enosp2_ds.mpg. O arquivo teste.mpg é um clipe sintético
+de diagnóstico e tem sua própria ação no menu.
 
-A abertura automática é opcional, desativada por padrão e só ocorre em uma
-partida iniciada do zero. Filmes de eventos da história ainda não são acionados.
-Ausência ou erro de arquivo mostra uma mensagem e devolve o controle ao jogo.
+Em Filmes durante a história, os sete filmes principais são acionados pelos
+eventos correspondentes nas ROMs reconhecidas. Os dois finais ficam na galeria.
+Abertura ao iniciar partida tem um controle separado.
+
+Os filmes em 960 × 720 mantêm a composição 4:3 mesmo com widescreen no jogo.

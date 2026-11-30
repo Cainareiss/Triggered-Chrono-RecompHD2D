@@ -642,6 +642,8 @@ static int do_load(int s)
         return -1;
     }
     saves_after_state_load();   /* the cartridge's own save RAM stays */
+    if (host.state_loaded)
+        host.state_loaded();
     if (host.audio_restart)
         host.audio_restart();
     if (host.pacing_reset)
@@ -883,9 +885,12 @@ void qol_init(const qol_host *h, const char *game_id, int gm, int hd, int states
         const char *why = NULL;
         if (savestate_read_file(load_opt, &why))
             fprintf(stderr, "ct_sdl: --load-state %s: %s\n", load_opt, why ? why : "?");
-        else
+        else {
+            if (host.state_loaded)
+                host.state_loaded();
             fprintf(stderr, "ct_sdl: started from the state %s (frame %ld)\n", load_opt,
                     sched_frame_count());
+        }
     } else if (states_on && set.resume == ON && !no_resume_opt && !scripted && !recording) {
         char p[4200];
         slot_path(p, sizeof p, SLOT_AUTO, "state");
@@ -1195,8 +1200,9 @@ void qol_picture_rect(int w, int h, int *x, int *y, int *pw, int *ph)
         *pw = w;
         *ph = h;
     } else {
-        /* 4:3 (a TV), or the console's own pixels (8:7) */
-        double a = hd2d_aspect() == HD2D_ASPECT_4_3 ? 4.0 / 3.0 : (double)SCHED_WIDTH / SCHED_HEIGHT;
+        /* This renderer has the original frame only. Preserve the 4:3
+           composition when a widescreen setting carries over from HD-2D. */
+        double a = hd2d_aspect() == HD2D_ASPECT_PIXEL ? (double)SCHED_WIDTH / SCHED_HEIGHT : 4.0 / 3.0;
         if ((double)w / h > a) {
             *ph = h;
             *pw = (int)(h * a + 0.5);

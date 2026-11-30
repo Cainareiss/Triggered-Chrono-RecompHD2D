@@ -148,6 +148,9 @@ static void test_rect(void)
     hd2d_set_aspect(HD2D_ASPECT_4_3);
     qol_picture_rect(1920, 1080, &x, &y, &w, &h);  /* a TV: 4:3 */
     CHECK(h == 1080 && w == 1440 && x == 240 && y == 0, "h == 1080 && w == 1440 && x == 240 && y == 0");
+    hd2d_set_aspect(HD2D_ASPECT_WIDE);
+    qol_picture_rect(1920, 1080, &x, &y, &w, &h);
+    CHECK(h == 1080 && w == 1440 && x == 240 && y == 0, "wide setting on plain renderer keeps centred 4:3");
     hd2d_set_aspect(HD2D_ASPECT_STRETCH);
     qol_picture_rect(1920, 1080, &x, &y, &w, &h);  /* the whole screen */
     CHECK(w == 1920 && h == 1080 && x == 0 && y == 0, "w == 1920 && h == 1080 && x == 0 && y == 0");

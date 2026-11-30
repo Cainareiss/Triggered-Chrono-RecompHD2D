@@ -69,7 +69,7 @@ endif()
 # watcher and the text boxes (runtime/module.h), objects so the
 # weak references in func_table_static.c find them.
 add_library(ct_gen_tables OBJECT ${CT_OUT}/ct_funcs.c ${CMAKE_SOURCE_DIR}/runtime/func_table_static.c
-    scene.c world_scene.c audio.c text.c)
+    scene.c world_scene.c audio.c text.c story_movies.c)
 target_compile_definitions(ct_gen_tables PRIVATE CT_TABLES_DEFINE)
 target_include_directories(ct_gen_tables PUBLIC ${CT_OUT})
 target_link_libraries(ct_gen_tables PUBLIC ct_runtime)

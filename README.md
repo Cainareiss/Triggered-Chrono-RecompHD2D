@@ -1,6 +1,6 @@
 # Triggered Chrono
 
-**PS5 r8:** [protótipo dos filmes e teste no console](docs/PS5-MOVIES.md).
+**PS5 r10** · [Filmes em 720p](docs/PS5-MOVIES.md) · [Widescreen adaptativo](docs/PS5-WIDESCREEN.md).
 [Melhorias reservadas para o futuro](docs/PS5-FUTURE.md).
 
 **PS5 r7:** [instalação, batalhas HD-2D/3D, comparação com o PC e limites de validação](docs/PS5-R7.md).

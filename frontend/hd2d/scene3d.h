@@ -32,8 +32,9 @@
 #define S3D_OVERHEAD    (1u << 25)   /* the original drew it over sprites */
 #define S3D_PACKED      (1u << 26)   /* asset packs: bits 0-17 are an atlas entry (a whole
                                         picture: uv 0-8 spans it), not a VRAM tile */
+#define S3D_POSE_ATLAS  (1u << 27)   /* native side actor: UV in atlas pixels */
 #define S3D_ENTRY_MASK  0x3FFFFu
-/* Bits 27-31 are free, for asset packs: a pack's sampling hook (the
+/* Bits 28-31 are free, for asset packs: a pack's sampling hook (the
    shader's tileTexel(), shaders/scene3d.frag) gets the whole value, so it
    can look a tile up by (VRAM address = character base + tile id * words
    per tile, palette) or by a flag of its own set from s3d_set_cell_hook. */
@@ -74,6 +75,8 @@ typedef struct {
     float eye[3], at[3], right[3], up[3], fwd[3];
     float focal, near;
     int w, h;
+    int reference_width;     /* centered original 3D viewport, in output pixels */
+    int (*upload_pose)(int obj, const ct_scene_pose *pose, int *atlas_x, int *atlas_y);
 } s3d_view;
 
 void s3d_mesh_free(s3d_mesh *m);
@@ -134,6 +137,7 @@ void s3d_map_bounds(int *x0, int *z0, int *x1, int *z1);
 /* Rebuild when the console camera enters a different cell, including when
    it leaves a room that was previously visible alongside another one. */
 int s3d_room_matches(const ct_scene *s);
+int s3d_room_contains_cell(int x, int y);
 
 /* Conservative fallback for visible actors standing on blocked furniture. */
 int s3d_field_needs_2d(const ct_scene *s);

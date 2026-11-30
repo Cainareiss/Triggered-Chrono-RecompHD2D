@@ -58,7 +58,8 @@ int ct_sprite_describe(int obj, ct_sprite_info *info);
 int ct_sprite_frame_indexed(int obj, uint8_t *idx, int max, ct_sprite_info *info);
 
 /* Draw it as RGBA8 (R G B A bytes, A 0 or 255), 5-bit colors scaled as
-   c << 3 | c >> 2. rgba holds at least max pixels. */
+   c << 3 | c >> 2. rgba holds at least |max| pixels. A negative max requires all used
+   palette entries to be available even when the object has no VRAM slot. */
 int ct_sprite_frame(int obj, uint8_t *rgba, int max, ct_sprite_info *info);
 
 #endif

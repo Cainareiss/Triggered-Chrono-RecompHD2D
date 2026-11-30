@@ -11,6 +11,7 @@
 #include "ppu.h"
 #include "snes_adapter.h"
 #include "battle_scene.h"
+#include "story_movies.h"
 
 static ct_module_scene_fn scene_fn;
 static ct_module_pose_fn pose_fn;
@@ -22,6 +23,17 @@ int ct_scene_pose_of(int obj, ct_scene_pose *out, uint8_t *rgba, int max)
 {
     memset(out, 0, sizeof *out);
     if (!pose_fn || pose_fn(obj, out, rgba, max) || !out->key || !out->w || !out->h)
+        return -1;
+    out->name[sizeof out->name - 1] = 0;
+    return 0;
+}
+
+int ct_scene_drawable_pose_of(int obj, ct_scene_pose *out, uint8_t *rgba, int max)
+{
+    memset(out, 0, sizeof *out);
+    if (!pose_fn || (rgba && max <= 0) ||
+        pose_fn(obj, out, rgba, rgba ? -max : -1) != CT_POSE_DRAWABLE ||
+        !out->key || !out->w || !out->h)
         return -1;
     out->name[sizeof out->name - 1] = 0;
     return 0;
@@ -131,5 +143,6 @@ int ct_module_load(const char *path, const char **err)
     ct_module_pose_fn pose = NULL;
     memcpy(&pose, &sym, sizeof pose);
     ct_pose_set_source(pose);
+    movie_story_set_profile(dlsym(h, "ct_module_story_movies_v1"));
     return 0;
 }

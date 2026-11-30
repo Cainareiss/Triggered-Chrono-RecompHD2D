@@ -1,90 +1,28 @@
-# r8 — protótipo de filmes no PS5
+# Filmes em 720p no PS5
 
-## Escolha dos vídeos
+A pasta persistente é `/data/ct-recomp/CUTSCENES/`. Ao atualizar o aplicativo, mantenha ali os dez arquivos do seu pacote 720p. Os nomes utilizados desde a primeira conversão continuam válidos.
 
-Em 30/11/2026, Cainã escolheu a conversão **960×720** dos dez filmes extraídos
-por solicitação dele da sua ROM DS. Proporção 4:3, Lanczos + nitidez leve,
-MPEG-1/MP2. A alternativa 256×192 permanece disponível caso 720p pese no PS5.
-São arquivos do usuário, separados do pacote público e do repositório.
-Não é um remaster com IA. A escolha não ativa gatilhos narrativos ainda ausentes.
+1. No menu **Filmes**, consulte **Filmes instalados**. Com o pacote completo, o contador mostra **10 de 10**.
+2. Em **Escolher filme**, selecione um dos títulos e use **Reproduzir filme**. Se copiou arquivos pelo FTP com o jogo aberto, use **Atualizar lista**.
+3. Durante a reprodução, **X** pausa ou continua. **Círculo** e **Options** pulam. No teclado, use espaço para pausar e Esc ou Enter para pular. Ao terminar ou pular, você volta ao mesmo ponto da partida.
+4. **Abertura ao iniciar partida** é opcional. Reproduz a abertura antes de começar a execução do jogo quando o contador de quadros está em zero.
 
-## Teste direto no console
+A pasta aceita `abertura.mpg`, `m1_ds.mpg` até `m7_ds.mpg`, `enosp1_ds.mpg` e `enosp2_ds.mpg`. O clipe de diagnóstico `teste.mpg` acompanha o aplicativo e tem uma ação própria no menu. Alguns títulos do catálogo contêm spoilers.
 
-1. Instale a pasta completa PPSA28361 com o jogo fechado. Preserve
-   `/data/ct-recomp`: seus saves, ROM e MSU não precisam ser substituídos.
-2. Abra o menu do jogo, aba **Filmes**, e escolha **Reproduzir clipe de teste**.
-3. O clipe de seis segundos mostra um padrão colorido em movimento e um tom.
-   É material sintético de diagnóstico, não um filme de Chrono Trigger.
-4. **X** pausa/continua. **Círculo** ou **Options** pula. No teclado, espaço
-   pausa e Esc/Enter pula. Ao terminar ou pular, o jogo retoma no mesmo ponto.
+## Filmes durante a história
 
-O pacote traz `CUTSCENES/teste.mpg`. O aplicativo cria a pasta persistente
-`/data/ct-recomp/CUTSCENES` quando chega ao laço principal. Para uma abertura
-própria, coloque `abertura.mpg` nessa pasta pelo FTP e use **Reproduzir abertura**.
-Não é necessário importar ou gerar cache no computador para reproduzir um
-arquivo que já esteja no formato suportado.
+A opção **Filmes durante a história** vem ligada nas duas ROMs reconhecidas (a edição americana 1.0 e a tradução brasileira verificada). Os sete arquivos de `m1_ds.mpg` a `m7_ds.mpg` respondem a mudanças de evento entre dois quadros consecutivos. Reabrir um save depois de um evento não reproduz o filme retroativamente. Os dois filmes de final ficam na galeria porque dependem da rota concluída. Outras traduções podem usar a galeria e a abertura opcional.
 
-**Abertura ao iniciar partida** é opcional e desligada por padrão. Só roda
-quando o contador da partida está em zero, não ao retomar um estado posterior.
-Essa é uma abertura antes de começar a execução da partida, não um gatilho
-sincronizado com a introdução original nem com eventos da história.
+Os sete vínculos passaram pelo teste dos comandos da ROM brasileira e também foram acionados no jogo emulado a partir de checkpoints preparados para cada capítulo. Após a preparação, apenas os comandos de controle avançaram a cena. Também foram conferidas a abertura, a seleção manual e a retomada de estados. Para detalhes de cada evento, incluindo spoilers, consulte [os sinais dos roteiros](STORY-MOVIE-CUES.md).
 
-## Formato e limites
+## Imagem e som
 
-- Contêiner MPEG program stream, vídeo **MPEG-1**, áudio **MP2**, extensão `.mpg`.
-  Vídeo sem áudio também funciona.
-- Até **1280x720, 60 fps**, dimensões pares. Isso é limite aceito pelo protótipo,
-  não uma garantia de desempenho nesse limite no console.
-- **MP4/H.264, MPEG-2 e arquivos brutos STR/DS ainda não são suportados.**
-  Trocar a extensão não converte o vídeo.
-- Filmes e trilhas originais não são distribuídos. `teste.mpg` foi produzido
-  localmente com fontes sintéticas do FFmpeg; o comando está no script
-  `packaging/ps5/make_movie_test.sh`.
-- O decodificador PL_MPEG ignora os timestamps PTS do contêiner. Arquivos com
-  timestamps irregulares ou atrasos específicos podem perder sincronização.
-  A validação deste protótipo usa fluxos regulares gerados para teste.
+O pacote escolhido usa vídeo MPEG-1 de **960 × 720**, em 4:3, e áudio MP2 estéreo. Em uma TV 16:9, as barras laterais preservam o enquadramento. O player lê o filme por partes, pausa a simulação e o MSU e usa a fila do dispositivo de áudio do jogo como referência para o vídeo. Ao entrar no filme, uma fila de áudio em reprodução tem até 140 ms para terminar. Isso evita cortar a música que já estava pronta para sair no dispositivo. A textura é atualizada quando chega um novo quadro ou a janela precisa ser redesenhada. A pausa manual continua ativa após uma perda e recuperação de foco.
 
-Busca por nome fixo, sem depender de enumeração de diretório do PS5:
-`/data/ct-recomp`, pasta do executável, `/app0`, `/mnt/usb0/ct-recomp` e
-`/mnt/usb1/ct-recomp`, sempre dentro de `CUTSCENES`. O primeiro arquivo existente
-tem prioridade; um arquivo inválido nessa pasta gera erro, não é trocado
-silenciosamente por outra cópia.
+O formato aceito é MPEG Program Stream com vídeo MPEG-1, com ou sem áudio MP2. O limite de entrada é 1280 × 720 e 60 fps. A fluidez depende do aparelho e do arquivo. O decodificador usa a cadência dos quadros e das amostras, o que exige uma conversão com tempos regulares.
 
-## Integração
+O player prioriza a pasta persistente. Também procura na pasta do aplicativo e nas pastas `ct-recomp/CUTSCENES` do USB. Um arquivo ausente ou ilegível tem seu nome ou o motivo da falha indicado no menu. O aplicativo e o repositório incluem apenas o clipe de teste sintético.
 
-A ação do menu agenda a reprodução entre dois quadros da máquina. Durante o
-vídeo não são chamados o agendador do jogo nem o mixer MSU; a RAM e a posição do
-decodificador da música permanecem paradas. O player usa o dispositivo de áudio
-48 kHz já aberto, converte MP2 para estéreo S16 e respeita o volume geral.
-O pequeno áudio já enfileirado do jogo é descartado ao entrar, então pode haver
-uma breve descontinuidade na retomada. Não implementa rewind de música.
+## Validação da reprodução
 
-A imagem usa uma textura RGBA do backend existente do menu, com barras pretas
-e proporção preservada. Não recebe bloom, zoom nem perspectiva HD-2D. A fila de
-áudio do filme é drenada no término normal e limpa ao pular; o relógio do jogo
-é reiniciado ao sair. Desconectar o controle ou perder foco pausa o vídeo.
-Eventos de conexão são devolvidos à camada de controles do jogo na saída.
-
-Arquivo ausente/incompatível, falta de progresso ou falha de áudio devolvem o
-controle com uma mensagem. Não existe reprodução automática de filmes de
-batalhas, chefes ou final nesta etapa. O recurso continua experimental.
-
-## Validação
-
-- Teste ROM-free de MPEG-1 + MP2, vídeo sem áudio, dimensões/proporção, alfa
-  opaco, descoberta da pasta, arquivo ausente, MP4 renomeado, MPEG-2,
-  dimensão excessiva e cabeçalho truncado.
-- Teste OpenGL real com leitura de pixels: imagem vermelha central, barras
-  pretas e ausência de deformação; término, pular, encerrar e pausa/retomada.
-- O teste mantém a RAM do jogo preenchida com sentinelas e verifica que fica
-  intacta; verifica também limpeza/restauração do estado da fila de áudio.
-- Regressões direcionadas de HD-2D, batalha, música, configurações e separação
-  entre motor e jogo.
-
-Os testes de decodificação e do player também passaram com AddressSanitizer e
-UndefinedBehaviorSanitizer. LeakSanitizer ficou desativado por incompatibilidade
-com o rastreamento de processos deste ambiente; não é uma auditoria de vazamentos.
-
-Ainda requer teste físico no PS5 com o clipe incluído e depois com um filme
-válido do usuário. Compilar e validar o SELF não comprova que a falha de boot
-anterior esteja resolvida. As melhorias adiadas estão em `PS5-FUTURE.md`.
+Os dez filmes da conversão 720p tocaram até o fim com áudio por SDL e apresentação OpenGL. Dos 18.822 quadros decodificados, 18.789 foram apresentados nas dez reproduções. A abertura inteira foi reproduzida em uma janela OpenGL de 1280 × 720 no computador. A correção limita a atualização da textura a uma por imagem. No mesmo ensaio, o número de quadros apresentados subiu de 2.104 para 4.682 de 4.690, com a fila de áudio vazia ao término. O ensaio usou renderização por software e uma saída de áudio simulada. Sincronismo percebido e desempenho no PS5 físico ainda precisam de conferência.

@@ -10,6 +10,7 @@
 #endif
 #include "func_table.h"
 #include "module.h"
+#include "story_movies.h"
 
 /* port: PS5 titles (docs/PS5.md): hidden, so a missing one is NULL at
    link time, not an import the console's loader can't resolve. */
@@ -19,6 +20,7 @@
 #define CT_WEAK_LINKED __attribute__((weak))
 #endif
 CT_WEAK_LINKED int ct_game_scene(ct_scene *out);   /* NULL: none linked */
+CT_WEAK_LINKED extern const movie_story_profile ct_module_story_movies_v1;
 CT_WEAK_LINKED int ct_game_rumble(long frame);      /* rumble.h; NULL: none */
 CT_WEAK_LINKED extern const ct_music_hooks ct_game_music;
 CT_WEAK_LINKED int ct_game_text(ct_text *out);
@@ -35,4 +37,5 @@ __attribute__((constructor)) static void install_linked_tables(void)
     ct_music_set_source(&ct_game_music ? &ct_game_music : NULL);
     ct_text_set_source(ct_game_text);
     ct_pose_set_source(ct_game_pose);
+    movie_story_set_linked_profile(&ct_module_story_movies_v1);
 }

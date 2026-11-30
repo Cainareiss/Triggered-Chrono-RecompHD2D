@@ -16,6 +16,12 @@ int movie_width(const ct_movie *m);
 int movie_height(const ct_movie *m);
 double movie_aspect(const ct_movie *m);
 unsigned movie_frames(const ct_movie *m);
+enum { MOVIE_CATALOG_COUNT = 10 };
+typedef struct {
+    const char *title;
+    const char *filename;
+} movie_entry;
+extern const movie_entry movie_catalog[MOVIE_CATALOG_COUNT];
 /* Fixed filenames keep discovery working on PS5 without opendir. */
 int movie_find(const char *const *roots, int count, const char *name, char *out, size_t size);
 void movie_fit(int ow, int oh, double aspect, int *x, int *y, int *w, int *h);

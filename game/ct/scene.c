@@ -32,7 +32,7 @@ enum {
     META3 = 0xC000,              /* 256 x 4: L3 metatiles */
     OBJ_COUNT = 0x12000,         /* $7F2000 */
     OBJ_TYPE = 0x1100, OBJ_X = 0x1800, OBJ_Y = 0x1880, OBJ_FACING = 0x1600,
-    OBJ_ACTIVE = 0x0F00, OBJ_SLOT_TILE = 0x0D00,
+    OBJ_ACTIVE = 0x0F00, OBJ_SLOT_TILE = 0x0D00, OBJ_DRAWN = 0x1A81,
 };
 /* The field loop's NMI handler (JML $C0EA63) is installed while it runs;
    battles, menus, the world map and the title install their own. */
@@ -233,6 +233,12 @@ int ct_game_pose(int obj, ct_scene_pose *out, uint8_t *rgba, int max)
     static const char *const kinds[4] = {"pc", "npc", "enemy", "other"};
     if (obj < 0 || obj >= n_slots)
         return -1;
+    int drawing = max < 0;
+    if (drawing) {
+        unsigned drawn = bus_wram()[OBJ_DRAWN + 2 * slot_of[obj]];
+        if (!drawn || (drawn & 0x80))
+            return -1;
+    }
     ct_sprite_info in;
     int r = rgba ? ct_sprite_frame(slot_of[obj], rgba, max, &in)
                  : ct_sprite_describe(slot_of[obj], &in);
@@ -246,5 +252,5 @@ int ct_game_pose(int obj, ct_scene_pose *out, uint8_t *rgba, int max)
     out->origin_x = in.origin_x;
     out->origin_y = in.origin_y;
     snprintf(out->name, sizeof out->name, "%s%02x", kinds[in.kind & 3], in.id);
-    return 0;
+    return drawing ? CT_POSE_DRAWABLE : 0;
 }

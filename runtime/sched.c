@@ -34,6 +34,34 @@ static uint8_t fb_behind_layers[SCHED_WIDTH * SCHED_HEIGHT];
 static uint8_t present_behind_layers[SCHED_WIDTH * SCHED_HEIGHT];
 static int present_behind_valid;
 static sched_ppu_state present_state;
+static sched_flat_line flat_lines[SCHED_HEIGHT], present_flat_lines[SCHED_HEIGHT];
+static int flat_capture, flat_complete;
+void sched_set_flat_capture(int on) { flat_capture = on != 0; }
+
+static void capture_flat_line(const Ppu *p, sched_flat_line *r)
+{
+    *r = (sched_flat_line){
+        .brightness = p->forcedBlank ? 0 : p->brightness,
+        .main = p->screenEnabled[0], .sub = p->screenEnabled[1],
+        .math = p->preventMathMode == 3 ? 0 : p->mathEnabled,
+        .add_sub = p->addSubscreen, .subtract = p->subtractColor, .half = p->halfColor,
+        .fixed_color = (uint16_t)(p->fixedColorR | p->fixedColorG << 5 | p->fixedColorB << 10),
+        .valid = p->mode == 1 && !p->clipMode &&
+                 (!p->mathEnabled || p->preventMathMode == 0 || p->preventMathMode == 3) &&
+                 !(p->screenWindowed[0] & p->screenEnabled[0]) &&
+                 !(p->screenWindowed[1] & p->screenEnabled[1]) &&
+                 !(p->mosaicEnabled & (p->screenEnabled[0] | p->screenEnabled[1]) & 7),
+    };
+    for (int k = 0; k < 3; k++) {
+        const BgLayer *b = &p->bgLayer[k];
+        r->h[k] = b->hScroll; r->v[k] = b->vScroll;
+        r->map[k] = b->tilemapAdr; r->chr[k] = b->tileAdr;
+        r->wider |= (uint8_t)(b->tilemapWider << k);
+        r->higher |= (uint8_t)(b->tilemapHigher << k);
+        if (b->bigTiles && ((r->main | r->sub) & (1u << k))) r->valid = 0;
+    }
+}
+
 /* port: provenance G-buffer (asset packs), when on */
 static int prov_on;
 static PpuProv fb_prov[SCHED_WIDTH * SCHED_HEIGHT];
@@ -599,6 +627,7 @@ static void start_line(void)
     if (line == 0) {
         in_vblank = 0;
         rdnmi_set = rdnmi_cleared = 0;
+        flat_complete = flat_capture;
         PpuBeginDrawing(ppu, fb, SCHED_WIDTH * 4, 0);
         PpuSetLayerBuffer(ppu, fb_layers, SCHED_WIDTH);   /* port */
         if (behind_on)   /* port: behind G-buffer */
@@ -624,7 +653,9 @@ static void start_line(void)
             memcpy(present_vmem.cgram, ppu->cgram, sizeof present_vmem.cgram);
             memcpy(present_vmem.oam, ppu->oam, sizeof present_vmem.oam);
         }
+        if (flat_complete) memcpy(present_flat_lines, flat_lines, sizeof flat_lines);
         present_state = (sched_ppu_state){
+            .flat_lines = flat_complete ? present_flat_lines : NULL,
             .mode = ppu->mode, .bg3_priority = ppu->bg3Priority,
             .main_enabled = ppu->screenEnabled[0], .sub_enabled = ppu->screenEnabled[1],
             .brightness = ppu->brightness, .forced_blank = ppu->forcedBlank,
@@ -638,6 +669,8 @@ static void start_line(void)
         autojoy_arm(line_start);
     }
     autojoy_update(line_start);
+    if (line > 0 && line <= SCHED_HEIGHT && flat_complete)
+        capture_flat_line(ppu, &flat_lines[line - 1]);
     if (line <= SCHED_HEIGHT)
         ppu_runLine(ppu, line);   /* line L draws row L-1 */
 }
@@ -1841,7 +1874,9 @@ void sched_state(ss_io *s)
     ss_begin(s, "SHOW");
     ss_bytes(s, present, sizeof present);
     ss_bytes(s, present_layers, sizeof present_layers);
-    SS(s, present_state);
+    /* The original SHOW layout ends at half_color. Scanline snapshots
+       are derived presentation data and contain a process-local pointer. */
+    ss_bytes(s, &present_state, offsetof(sched_ppu_state, half_color) + sizeof present_state.half_color);
     ss_end(s);
 
     /* DSP output not yet taken. */
@@ -1853,6 +1888,10 @@ void sched_state(ss_io *s)
 
     if (!SS_APPLY(s))
         return;
+    present_state.flat_lines = NULL;
+    /* At a normal save boundary begin_line(0) already ran, but all
+       visible rows of the upcoming frame can still be captured. */
+    flat_complete = flat_capture && line == 0;
     /* A new CPU coroutine (sched_run_frame starts it), which finishes what
        the old one was doing at the edge; nothing of the old one runs. */
     cpu_live = in_cpu = 0;

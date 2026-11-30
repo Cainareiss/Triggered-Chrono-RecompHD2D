@@ -28,6 +28,7 @@ uniform vec4 uGrade2;        // grain, split-tone amount, contrast, effects on (
 uniform vec3 uShadowTint;
 uniform vec3 uHighTint;
 uniform float uSideDim;
+uniform float uFlatHalfWidth; // cap an expanded flat frame at 16:9 on ultrawide displays
 uniform float uTime;
 uniform sampler2D uOsd;      // message mask, nearest
 uniform vec4 uOsdRect;       // its rectangle in output pixels (top-left origin)
@@ -87,6 +88,7 @@ vec3 shade(vec2 fc)
     vec2 uv = (fc - uRect.xy) / uRect.zw;   // picture coordinates, 0..1 inside
     bool inside = all(greaterThanEqual(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)));
 
+    if (uFlatHalfWidth > 0.0 && abs(fc.x - uOut.x * 0.5) >= uFlatHalfWidth) return vec3(0.0);
     if (!inside) {
         if (uFillTB == 0 && (uv.y < 0.0 || uv.y >= 1.0))
             return vec3(0.0);   // black bars above and below: no blurred copy there

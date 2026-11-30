@@ -80,7 +80,7 @@ o=$(find CMakeFiles/ct_sdl_engine.dir CMakeFiles/ct_tables_empty.dir -name '*.o'
 # text boxes and rumble. Without them the diorama has nothing to build
 # (the camera settings did nothing).
 mkdir -p "$objs/game_hooks"
-for f in scene world_scene sprites audio text rumble; do
+for f in scene world_scene sprites audio text rumble story_movies; do
     "$sdk/bin/prospero-clang" -std=c11 -O2 -fPIC -DCT_PS5 -I"$src/runtime" -I"$src/game/ct" \
         -c "$src/game/ct/$f.c" -o "$objs/game_hooks/$f.o"
     o="$o $objs/game_hooks/$f.o"
@@ -110,7 +110,7 @@ import json
 from pathlib import Path
 p = Path("sce_sys/param.json")
 s = json.loads(p.read_text())
-s["contentVersion"] = "01.000.009"
+s["contentVersion"] = "01.000.010"
 p.write_text(json.dumps(s, indent=2) + "\n")
 PYVERSION
 printf '#define CT_IMPORTS(X)\n' > src/imports.gen.h

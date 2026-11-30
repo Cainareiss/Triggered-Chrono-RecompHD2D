@@ -68,6 +68,7 @@ enum {                       /* ct_scene.flags */
                                     must not add live camera input on top of it */
     CT_SCENE_EXACT_2D = 1 << 1,  /* staging is not represented by ct_scene (Mode 7, HDMA,
                                     mixed video modes...): preserve the console frame */
+    CT_SCENE_BATTLE_WIDE = 1 << 2, /* every captured battle BG has distinct horizontal map pages */
 };
 
 enum {                       /* ct_scene_cell.cls: what the cell is to walk on */
@@ -142,7 +143,7 @@ typedef struct {
     uint8_t obj_size[2];     /* small and large OBJ size, px */
     uint8_t brightness;      /* 0-15; 0 also in forced blank */
     /* Filled by the module, all modes (ABI 11). */
-    uint8_t flags;           /* CT_SCENE_SCRIPTED, CT_SCENE_EXACT_2D */
+    uint8_t flags;           /* CT_SCENE_* flags */
     /* Filled by the module, CT_SCENE_WORLD only (ABI 7). */
     uint8_t wrap;            /* the map wraps at both edges */
     uint8_t overlay_blend;   /* layer 2 is added at this many sixteenths over the rest
@@ -245,6 +246,10 @@ typedef struct {
    ct_scene the module filled last. With rgba (max pixels) it also draws
    the original picture there, w x h RGBA8, color 0 transparent. Returns
    0, or -1 when the object has no pose this can describe. */
+/* Optional draw-checked request. A negative max asks if the game intends
+   this object to be visible. With pixels, -max is the destination capacity.
+   Aware modules return CT_POSE_DRAWABLE; legacy metadata queries return 0. */
+enum { CT_POSE_DRAWABLE = 1 };
 typedef int (*ct_module_pose_fn)(int obj, ct_scene_pose *out, uint8_t *rgba, int max);
 
 typedef struct {
@@ -297,5 +302,6 @@ int ct_text_capture(ct_text *out);
 void ct_pose_set_source(ct_module_pose_fn fn);
 int ct_pose_available(void);
 int ct_scene_pose_of(int obj, ct_scene_pose *out, uint8_t *rgba, int max);
+int ct_scene_drawable_pose_of(int obj, ct_scene_pose *out, uint8_t *rgba, int max);
 
 #endif

@@ -476,7 +476,10 @@ int hd2d_preset(void) { return cur_preset; }
 const char *hd2d_preset_name(int p) { return p >= 0 && p < HD2D_PRESETS ? preset_names[p] : "?"; }
 void hd2d_set_debug(int v) { debug_view = v < 0 || v >= HD2D_DEBUGS ? 0 : v; }
 int hd2d_debug(void) { return debug_view; }
-void hd2d_set_aspect(int a) { aspect_mode = a < 0 || a >= HD2D_ASPECTS ? 0 : a; }
+void hd2d_set_aspect(int a)
+{
+    aspect_mode = a < 0 || a >= HD2D_ASPECTS ? 0 : a;
+}
 /* port: the depth of field's strength, a setting: off, low, full. The PS5
    starts with it off (the blur at the top and bottom read as a fault on a
    TV, menus included). */
@@ -491,20 +494,25 @@ static int smooth_3d = 1;   /* port: pixel-art smoothing in the 3D view */
 void hd2d_set_smooth(int on) { smooth_3d = on != 0; }
 int hd2d_smooth(void) { return smooth_3d; }
 int hd2d_aspect(void) { return aspect_mode; }
-static int wide_active;
-int hd2d_widescreen_active(void) { return wide_active; }
+enum { FLAT_SIDE = (SCHED_WIDTH + 5) / 6, FLAT_WIDTH = SCHED_WIDTH + 2 * FLAT_SIDE };
+typedef struct {
+    GLuint color, layer, behind, blayer, lit, mat, back, fbo;
+} flat_targets;
+static int wide_active, flat_wide_active;
+int hd2d_widescreen_active(void) { return wide_active || flat_wide_active; }
 void hd2d_set_timing(int on) { timing = on; }
 static int battle_mode = HD2D_BATTLE_HD;
 static int battle_status;
-static s3d_gate scene_gate;
+static s3d_gate scene_gate, flat_gate;
 void hd2d_set_battle_mode(int mode)
 {
     battle_mode = mode < 0 || mode > HD2D_BATTLE_3D ? HD2D_BATTLE_HD : mode;
     memset(&scene_gate, 0, sizeof scene_gate);
+    memset(&flat_gate, 0, sizeof flat_gate);
 }
 int hd2d_battle_mode(void) { return battle_mode; }
 int hd2d_battle_status(void) { return battle_status; }
-int hd2d_wants_scene(void) { return presets[cur_preset].effects || battle_mode == HD2D_BATTLE_3D; }
+int hd2d_wants_scene(void) { return presets[cur_preset].effects || battle_mode == HD2D_BATTLE_3D || aspect_mode == HD2D_ASPECT_WIDE; }
 double hd2d_last_ms(void) { return last_ms; }
 
 /* The 3D diorama's quality, as set (0 / -1: the preset's). */
@@ -547,13 +555,14 @@ static struct {
     GLuint prog[P_ALL];
     GLuint vao;
     GLuint t_color, t_layer;        /* uploads, source size */
+    flat_targets wide;
     GLuint t_behind, t_blayer;      /* the behind G-buffer, source size */
     GLuint t_lit, t_mat, t_back, fbo_light; /* pass 1 targets, source size */
     target half[2], fgh[2];         /* pass 3: background, foreground plane */
     GLuint fbo_dof[2];              /* half[k] and fgh[k] */
     target quarter[2], eighth[2], soft[2], out;
     GLuint fbo_quarter;             /* quarter[0] (bloom) and [1] (plain) */
-    target emit[2];                 /* point-light map, source / 4 */
+    target wide_emit[2], emit[2];                 /* point-light map, source / 4 */
     int pic_w, pic_h, out_w, out_h;
     float focus_y;
     unsigned frame;
@@ -571,6 +580,8 @@ static struct {
         const ct_scene *scene;      /* hd2d_set_scene's, for this render */
         float amt;                  /* 0: the 2D path, 1: 3D; eased between (crossfade) */
         GLuint t_vram, t_cgram;     /* the console's VRAM (R16UI 256x128) and CGRAM */
+        GLuint t_side_poses;
+        int pose_x, pose_y, pose_row_h;   /* shelf in this frame's native sprite atlas */
         GLuint vao[2], vbo[2], ebo[2];   /* 0: the map, 1: this frame's sprites */
         int map_ni, map_ni_floor, spr_ni, spr_ni_low, blob_ni;   /* port: low: under OAM priority 3 */
         uint32_t map_gen;           /* scene generation the map mesh is from */
@@ -1130,6 +1141,7 @@ int hd2d_init(int gles)
 {
     memset(&g, 0, sizeof g);
     memset(&scene_gate, 0, sizeof scene_gate);
+    memset(&flat_gate, 0, sizeof flat_gate);
     battle_status = 0;
     g.gles = gles;
     g.focus_y = 0.55f;
@@ -1243,6 +1255,38 @@ void hd2d_warmup(int ow, int oh)
     g.frame = fr;
 }
 
+static void flat_targets_free(void)
+{
+    GLuint tex[] = {g.wide.color, g.wide.layer, g.wide.behind, g.wide.blayer,
+                    g.wide.lit, g.wide.mat, g.wide.back};
+    p_glDeleteTextures(7, tex);
+    p_glDeleteFramebuffers(1, &g.wide.fbo);
+    target_free(&g.wide_emit[0]);
+    target_free(&g.wide_emit[1]);
+    memset(&g.wide, 0, sizeof g.wide);
+}
+
+static int flat_targets_ready(void)
+{
+    if (g.wide.fbo) return 1;
+    flat_targets *w = &g.wide;
+    w->color = make_tex(FLAT_WIDTH, SCHED_HEIGHT, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_NEAREST);
+    w->layer = make_tex(FLAT_WIDTH, SCHED_HEIGHT, GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE, GL_NEAREST);
+    w->behind = make_tex(FLAT_WIDTH, SCHED_HEIGHT, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_NEAREST);
+    w->blayer = make_tex(FLAT_WIDTH, SCHED_HEIGHT, GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE, GL_NEAREST);
+    w->lit = make_tex(FLAT_WIDTH, SCHED_HEIGHT, g.float_fmt, GL_RGBA, g.float_type, GL_LINEAR);
+    w->back = make_tex(FLAT_WIDTH, SCHED_HEIGHT, g.float_fmt, GL_RGBA, g.float_type, GL_LINEAR);
+    w->mat = make_tex(FLAT_WIDTH, SCHED_HEIGHT, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_NEAREST);
+    GLuint targets[] = {w->lit, w->mat, w->back};
+    if (fbo_for(&w->fbo, targets, 3) ||
+        target_make(&g.wide_emit[0], (FLAT_WIDTH + 3) / 4, SCHED_HEIGHT / 4, 1) ||
+        target_make(&g.wide_emit[1], (FLAT_WIDTH + 3) / 4, SCHED_HEIGHT / 4, 1)) {
+        flat_targets_free();
+        return 0;
+    }
+    return 1;
+}
+
 void hd2d_shutdown(void)
 {
     if (!g.ready)
@@ -1263,6 +1307,7 @@ void hd2d_shutdown(void)
     p_glDeleteFramebuffers(3, fbos);
     GLuint tex[7] = {g.t_color, g.t_layer, g.t_behind, g.t_blayer, g.t_lit, g.t_mat, g.t_back};
     p_glDeleteTextures(7, tex);
+    flat_targets_free();
     GLuint ptex[4] = {g.t_pack_atlas, g.t_pack_rects, g.t_pack_map, g.t_pack_lut};   /* port */
     p_glDeleteTextures(4, ptex);
     g.pack_entries = 0;
@@ -1390,14 +1435,14 @@ static void bind_picture(int prog, int pw, int ph, float tilt)
     p_glUniform1i(U(prog, "uLit"), 0);
     p_glUniform1i(U(prog, "uLitBack"), 1);
     p_glUniform1i(U(prog, "uMat"), 2);
-    p_glUniform2f(U(prog, "uScale"), (float)pw / SCHED_WIDTH, (float)ph / SCHED_HEIGHT);
+    p_glUniform2f(U(prog, "uScale"), (flat_wide_active ? roundf(ph * (4.0f / 3.0f)) : (float)pw) / SCHED_WIDTH, (float)ph / SCHED_HEIGHT);
     p_glUniform2f(U(prog, "uPic"), (float)pw, (float)ph);
     p_glUniform3f(U(prog, "uTilt"), 0.5f, g.focus_y, tilt);
     /* The 3D picture (scene3d_pic.frag): below a render scale of 1, EASU's
        picture and the render-size targets for the depth and material. */
-    bind_tex(0, pic3d ? (g.s3.scaled ? g.s3.t_up : g.s3.t_color) : g.t_lit);
-    bind_tex(1, pic3d ? g.s3.t_color : g.t_back);
-    bind_tex(2, pic3d ? g.s3.t_mat : g.t_mat);
+    bind_tex(0, pic3d ? (g.s3.scaled ? g.s3.t_up : g.s3.t_color) : flat_wide_active ? g.wide.lit : g.t_lit);
+    bind_tex(1, pic3d ? g.s3.t_color : flat_wide_active ? g.wide.back : g.t_back);
+    bind_tex(2, pic3d ? g.s3.t_mat : flat_wide_active ? g.wide.mat : g.t_mat);
     if (pic3d) {   /* the ambient occlusion (unit 14) at the native render scale (else
                       EASU applied it), not for the bloom source; sharpening off
                       (the final pass turns it on) */
@@ -1510,13 +1555,17 @@ static void light_pass(const settings *s, int ui_z, float scene_amt)
     p_glUniform1i(U(P_LIGHT, "uLightMap"), 2);
     p_glUniform1i(U(P_LIGHT, "uBehind"), 3);
     p_glUniform1i(U(P_LIGHT, "uBLayer"), 4);
-    bind_tex(2, g.emit[0].tex);
+    bind_tex(0, flat_wide_active ? g.wide.color : g.t_color);
+    bind_tex(1, flat_wide_active ? g.wide.layer : g.t_layer);
+    bind_tex(2, flat_wide_active ? g.wide_emit[0].tex : g.emit[0].tex);
+    bind_tex(3, flat_wide_active ? g.wide.behind : g.t_behind);
+    bind_tex(4, flat_wide_active ? g.wide.blayer : g.t_blayer);
     p_glUniform3f(U(P_LIGHT, "uLightDir"), -0.5f, -0.65f, 0.58f);
     p_glUniform3f(U(P_LIGHT, "uKey"), 0.55f, 0.51f, 0.44f);
     p_glUniform3f(U(P_LIGHT, "uAmbient"), 0.47f, 0.5f, 0.58f);
     p_glUniform3f(U(P_LIGHT, "uHaze"), 0.75f, 0.82f, 0.95f);
     p_glUniform2i(U(P_LIGHT, "uShadowOffset"), 3, 4);
-    draw_to(g.fbo_light, SCHED_WIDTH, SCHED_HEIGHT);
+    draw_to(flat_wide_active ? g.wide.fbo : g.fbo_light, flat_wide_active ? FLAT_WIDTH : SCHED_WIDTH, SCHED_HEIGHT);
     prof_mark("light");
 }
 
@@ -1611,8 +1660,8 @@ static void post(const settings *s, int px, int py, int pw, int ph, int ow, int 
         p_glUniform1f(U(pf, "uOsdAlpha"), g.t_osd ? osd_alpha : 0.0f);
     }
     /* Console overlays keep exactly the centred 4:3 footprint. */
-    float ui_w = threeD && wide_active ? roundf((float)ph * 4.0f / 3.0f) : (float)pw;
-    float ui_x = (float)px + ((float)pw - ui_w) * 0.5f;
+    float ui_w = (threeD && wide_active) || flat_wide_active ? roundf((float)ph * 4.0f / 3.0f) : (float)pw;
+    float ui_x = flat_wide_active ? (float)((ow - (int)ui_w) / 2) : (float)px + ((float)pw - ui_w) * 0.5f;
     p_glUniform4f(U(pf, "uConsoleRect"), ui_x, (float)py, ui_w, (float)ph);
     ui_panels_bind(pf);   /* port: remastered menus */
     {   /* port: HD text, over the picture where its console pixels are */
@@ -1635,11 +1684,14 @@ static void post(const settings *s, int px, int py, int pw, int ph, int ow, int 
     bind_tex(4, g.quarter[0].tex);
     bind_tex(5, s->bloom_quarter_only ? g.quarter[0].tex : g.eighth[0].tex);
     bind_tex(6, g.soft[0].tex);
-    bind_tex(8, g.t_color);
+    bind_tex(8, flat_wide_active ? g.wide.color : g.t_color);
     bind_tex(9, g.fgh[0].tex);
     p_glUniform4f(U(pf, "uFocus"), g.focus_y, s->focus_band, s->focus_ramp, 0.5f);
     p_glUniform3f(U(pf, "uDof3"), dof_tilt, dof_depth, fore_depth);
-    p_glUniform4f(U(pf, "uRect"), (float)px, (float)py, (float)pw, (float)ph);
+    float src_scale = ui_w / SCHED_WIDTH;
+    p_glUniform4f(U(pf, "uRect"), flat_wide_active ? ui_x - FLAT_SIDE * src_scale : (float)px,
+                  (float)py, flat_wide_active ? FLAT_WIDTH * src_scale : (float)pw, (float)ph);
+    p_glUniform1f(U(pf, "uFlatHalfWidth"), flat_wide_active ? ph * (8.0f / 9.0f) : 0.0f);
     p_glUniform2f(U(pf, "uOut"), (float)ow, (float)oh);
     p_glUniform1i(U(pf, "uFlip"), offscreen ? 0 : 1);
     p_glUniform4f(U(pf, "uGrade"), s->bloom, s->exposure, s->saturation, s->vignette);
@@ -1812,6 +1864,8 @@ static int s3d_init(void)
         p_glUniform1i(U(P, "uPackRects"), 11);
         p_glUniform1i(U(P, "uPackAtlas"), 12);
         p_glUniform1i(U(P, "uModelTex"), 13);
+        if (P == P3_SCENE)
+            p_glUniform1i(U(P, "uSidePoses"), 14);
         p_glUniform1i(U(P, "uVram"), 0);
     }
     p_glUseProgram(0);
@@ -1870,9 +1924,9 @@ static void s3d_free_targets(void)
 static void s3d_shutdown(void)
 {
     s3d_free_targets();
-    GLuint t[6] = {g.s3.t_vram, g.s3.t_cgram, g.s3.t_shadow, g.s3.t_world_nrm, g.s3.t_overlay,
-                   g.s3.t_box};
-    p_glDeleteTextures(6, t);
+    GLuint t[7] = {g.s3.t_vram, g.s3.t_cgram, g.s3.t_shadow, g.s3.t_world_nrm, g.s3.t_overlay,
+                   g.s3.t_box, g.s3.t_side_poses};
+    p_glDeleteTextures(7, t);
     if (g.s3.fbo_shadow)
         p_glDeleteFramebuffers(1, &g.s3.fbo_shadow);
     p_glDeleteBuffers(2, g.s3.vbo);
@@ -2188,6 +2242,41 @@ static void s3d_draw(int raised_only, int prog)
     p_glBindVertexArray(g.vao);
 }
 
+/* Upload only poses whose geometry intersects an exposed side of the
+   screen. Each slot is decoded from this frame, so palette/animation changes
+   and reused object slots carry no pixels over from an older scene. */
+static int upload_side_pose(int obj, const ct_scene_pose *pose, int *x, int *y)
+{
+    enum { MAX_SIDE = 288, ATLAS_SIDE = 1024 };
+    static uint8_t pixels[MAX_SIDE * MAX_SIDE * 4];
+    if (pose->w > MAX_SIDE || pose->h > MAX_SIDE)
+        return 0;
+    int px = g.s3.pose_x, py = g.s3.pose_y, row = g.s3.pose_row_h;
+    if (px + pose->w > ATLAS_SIDE) {
+        px = 0;
+        py += row;
+        row = 0;
+    }
+    ct_scene_pose decoded;
+    if (py + pose->h > ATLAS_SIDE ||
+        ct_scene_drawable_pose_of(obj, &decoded, pixels, pose->w * pose->h) ||
+        decoded.key != pose->key || decoded.w != pose->w || decoded.h != pose->h)
+        return 0;
+    p_glActiveTexture(GL_TEXTURE0 + 14);
+    if (!g.s3.t_side_poses)
+        g.s3.t_side_poses = make_tex(ATLAS_SIDE, ATLAS_SIDE, GL_RGBA8, GL_RGBA,
+                                     GL_UNSIGNED_BYTE, GL_NEAREST);
+    else
+        p_glBindTexture(GL_TEXTURE_2D, g.s3.t_side_poses);
+    p_glTexSubImage2D(GL_TEXTURE_2D, 0, px, py, pose->w, pose->h, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    *x = px;
+    *y = py;
+    g.s3.pose_x = px + pose->w;
+    g.s3.pose_y = py;
+    g.s3.pose_row_h = row > pose->h ? row : pose->h;
+    return 1;
+}
+
 /* The world map's camera-dependent part: the sprites (snapped to the
    target's pixels, so they need the camera), the overlay plane, and which
    copies of the wrapping map the view reaches. */
@@ -2340,7 +2429,7 @@ static void s3d_box_mask(const ct_scene *sc, const uint8_t *bgrx, const uint8_t 
                             changed[k] = 1;
                             continue;
                         }
-                        uint16_t c = sc->cgram[(L->pal_base + ((e >> 10) & 7) * 16 + ci) & 255];
+                    uint16_t c = sc->cgram[(L->pal_base + ((e >> 10) & 7) * 16 + ci) & 255];
                         const uint8_t *p = &bgrx[k * 4];
                         int different = abs(p[2] - lev[c & 31]) > 8 ||
                                         abs(p[1] - lev[c >> 5 & 31]) > 8 ||
@@ -2454,7 +2543,7 @@ static float s3d_integer_zoom(float zoom, int render_width)
 }
 
 static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int ui_z,
-                      float scene_amt)
+                      float scene_amt, int objects_visible)
 {
     float a = s->effects ? scene_amt : 0.0f;
     float rs = user_render_scale > 0.0f ? user_render_scale : s->render_scale;
@@ -2584,6 +2673,11 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         sv.up[0] = sv.right[1] * sv.fwd[2] - sv.right[2] * sv.fwd[1];
         sv.up[1] = sv.right[2] * sv.fwd[0] - sv.right[0] * sv.fwd[2];
         sv.up[2] = sv.right[0] * sv.fwd[1] - sv.right[1] * sv.fwd[0];
+        if (wide_active && !battle && objects_visible) {
+            sv.reference_width = ref_rw;
+            sv.upload_pose = upload_side_pose;
+            g.s3.pose_x = g.s3.pose_y = g.s3.pose_row_h = 0;
+        }
         s3d_build_sprites_view(sc, &sp, &sv, &g.s3.spr);
         p_glBindVertexArray(g.s3.vao[1]);
         s3d_upload(g.s3.vbo[1], g.s3.ebo[1], &g.s3.spr, GL_STREAM_DRAW);
@@ -2674,6 +2768,8 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     p_glUniform1i(U(P, "uLightMap"), 3);
     bind_tex(0, g.s3.t_vram);
     bind_tex(1, g.s3.t_cgram);
+    if (P == P3_SCENE)
+        bind_tex(14, g.s3.t_side_poses ? g.s3.t_side_poses : g.t_color);
     bind_tex(2, g.s3.t_shadow);
     bind_tex(3, g.emit[0].tex);
     /* port: asset packs (tileTexel), units 10-12 */
@@ -2825,16 +2921,26 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     return 0;
 }
 
+static void palette_bgr(uint16_t color, unsigned brightness, uint8_t bgr[3])
+{
+    for (int i = 0; i < 3; i++) {
+        unsigned c = ((color >> (5 * (2 - i))) & 31u) * brightness / 15u;
+        bgr[i] = (uint8_t)((c << 3) | (c >> 2));
+    }
+}
+
 /* Read one opaque BG pixel from the tilemap the scene module supplied.
    Field maps store two 8 px tiles per cell; world maps already use 8 px
    cells. Field and world exports have different fixed row strides. */
-static int s3d_scene_pixel(const ct_scene *sc, int layer, int x, int y, uint8_t rgb[3])
+static int scene_bg(const ct_scene *sc, int layer, int x, int y, int *high)
 {
-    if (!sc || layer < 0 || layer > 1 || !sc->vram || !sc->cgram || !sc->brightness ||
+    if (!sc || layer < 0 || layer >= CT_SCENE_LAYERS || !sc->vram || !sc->cgram ||
         !sc->layer[layer].present || !sc->layer[layer].tiles)
         return 0;
     int tw = sc->mode == CT_SCENE_WORLD ? sc->map_w : 2 * sc->map_w;
     int th = sc->mode == CT_SCENE_WORLD ? sc->map_h : 2 * sc->map_h;
+    int limit = sc->mode == CT_SCENE_WORLD ? CT_SCENE_WORLD_STRIDE : CT_SCENE_STRIDE;
+    if (tw <= 0 || th <= 0 || tw > limit || th > limit) return -1;
     int mapw = tw * 8, maph = th * 8;
     int mx = sc->camera_x + x, my = sc->camera_y + y;
     if (sc->wrap && mapw > 0 && maph > 0) {
@@ -2860,14 +2966,15 @@ static int s3d_scene_pixel(const ct_scene *sc, int layer, int x, int y, uint8_t 
     if (!ci)   /* color zero is transparent on BG1/BG2 */
         return 0;
     unsigned pal_size = 1u << L->bpp;
-    uint16_t c = sc->cgram[(L->pal_base + ((e >> 10) & 7u) * pal_size + ci) & 255u];
-    unsigned r = (c & 31u) * sc->brightness / 15u;
-    unsigned g = (c >> 5 & 31u) * sc->brightness / 15u;
-    unsigned b = (c >> 10 & 31u) * sc->brightness / 15u;
-    rgb[0] = (uint8_t)((b << 3) | (b >> 2));
-    rgb[1] = (uint8_t)((g << 3) | (g >> 2));
-    rgb[2] = (uint8_t)((r << 3) | (r >> 2));
-    return 1;
+    if (high) *high = !!(e & 0x2000);
+    return 1 + (int)((L->pal_base + ((e >> 10) & 7u) * pal_size + ci) & 255u);
+}
+
+static int s3d_scene_pixel(const ct_scene *sc, int layer, int x, int y, uint8_t bgr[3], int *high)
+{
+    int index = scene_bg(sc, layer, x, y, high);
+    if (index > 0) palette_bgr(sc->cgram[index - 1], sc->brightness, bgr);
+    return index;
 }
 
 /* Cheap, game-independent scene gate. A regular grid of the console's
@@ -2892,7 +2999,7 @@ static int s3d_scene_matches_console(const ct_scene *sc, const uint8_t *bgrx,
             if (st && !(st->main_enabled & (1u << layer)))
                 continue;
             uint8_t expected[3];
-            int got = s3d_scene_pixel(sc, layer, x, y, expected);
+            int got = s3d_scene_pixel(sc, layer, x, y, expected, NULL);
             if (!got)
                 continue;
             compared++;
@@ -2905,6 +3012,288 @@ static int s3d_scene_matches_console(const ct_scene *sc, const uint8_t *bgrx,
        renderer. A small number of local differences is allowed for windows
        and sprites crossing sample points. */
     return compared >= 6 && different * 4 <= compared;
+}
+
+/* Mode 1 BG1/BG2 are the only field/battle layers exported beyond
+   the viewport. BG3 text and panels stay on the native console frame.
+   If BG3 actually contributes scenery its off-screen pixels are unknown. */
+static int flat_layers_supported(const ct_scene *sc, const uint8_t *layers,
+                                 const sched_ppu_state *st, int ui_z)
+{
+    unsigned enabled = st->main_enabled & 3;
+    if (!enabled || sc->map_w > CT_SCENE_MAX_CELLS || sc->map_h > CT_SCENE_MAX_CELLS)
+        return 0;
+    for (int l = 0; l < 2; l++)
+        if ((enabled & (1u << l)) &&
+            (!sc->layer[l].present || !sc->layer[l].tiles || sc->layer[l].bpp != 4))
+            return 0;
+    for (int i = 0; i < SCHED_WIDTH * SCHED_HEIGHT; i++) {
+        int layer = layers[i] & 7;
+        if ((layer == 2 || layer == 3) && (layers[i] >> 4) != ui_z) return 0;
+    }
+    return 1;
+}
+
+/* Only these 43 pixels per side can be visible when a 4:3 picture
+   grows horizontally to 16:9 with its original scale and height. */
+static struct {
+    uint8_t color[SCHED_HEIGHT][FLAT_WIDTH][4], behind[SCHED_HEIGHT][FLAT_WIDTH][4];
+    uint8_t layer[SCHED_HEIGHT][FLAT_WIDTH], blayer[SCHED_HEIGHT][FLAT_WIDTH];
+    uint8_t obj[SCHED_HEIGHT][2 * FLAT_SIDE];
+} flat_frame;
+
+/* OAM priority selects a sprite relative to the BG. Among pixels of
+   overlapping sprites the lower OAM entry already owns the pixel. */
+static void flat_sprite_pixel(int sx, int y, const uint8_t bgr[3], uint8_t tag)
+{
+    int x = sx + FLAT_SIDE, i = sx < 0 ? x : x - SCHED_WIDTH;
+    if (!flat_frame.color[y][x][3] || flat_frame.obj[y][i]) return;
+    flat_frame.obj[y][i] = 1;
+    uint8_t *front = flat_frame.color[y][x], *back = flat_frame.behind[y][x];
+    if ((tag >> 4) > (flat_frame.layer[y][x] >> 4)) {
+        memcpy(back, front, 3);
+        flat_frame.blayer[y][x] = flat_frame.layer[y][x];
+        memcpy(front, bgr, 3);
+        flat_frame.layer[y][x] = tag;
+    } else if ((tag >> 4) > (flat_frame.blayer[y][x] >> 4)) {
+        memcpy(back, bgr, 3);
+        flat_frame.blayer[y][x] = tag;
+    }
+}
+
+static void flat_side_sprites(const ct_scene *sc, const sched_ppu_state *st)
+{
+    uint8_t owned[128] = {0};
+    memset(flat_frame.obj, 0, sizeof flat_frame.obj);
+    for (int k = 0; k < sc->n_objects && k < CT_SCENE_MAX_OBJECTS; k++) {
+        const ct_scene_object *obj = &sc->object[k];
+        for (int p = 0; p < obj->n_pieces && p < CT_SCENE_MAX_PIECES; p++)
+            owned[obj->piece[p] & 127] = 1;
+    }
+    /* A piece crossing an edge has the exact palette, flips and priority
+       in OAM. Never unfold the parked X=256 sprites as a right-hand cast. */
+    for (int e = 0; e < 128; e++) {
+        if (!owned[e]) continue;
+        unsigned hi = sc->oam[256 + e / 8] >> (2 * (e % 8));
+        int size = sc->obj_size[(hi >> 1) & 1];
+        uint16_t w0 = sc->oam[2 * e], w1 = sc->oam[2 * e + 1];
+        int left = (w0 & 255) - ((hi & 1) ? 256 : 0), top = w0 >> 8;
+        if (size <= 0 || size > 64 || left <= -size || (left >= 0 && left + size <= SCHED_WIDTH) ||
+            (top == 0xf0)) continue;
+        if (top + size > 256) top -= 256;
+        unsigned base = sc->obj_chr[(w1 >> 8) & 1], pal = 128u + 16u * ((w1 >> 9) & 7);
+        uint8_t tag = (uint8_t)((((w1 >> 12) & 3) * 4 + 2) * 16 + ((w1 & 0x800) ? 4 : 6));
+        for (int y = top < 0 ? 0 : top; y < top + size && y < SCHED_HEIGHT; y++) {
+            const sched_flat_line *r = st->flat_lines ? &st->flat_lines[y] : NULL;
+            if (r && (!r->brightness || !(r->main & 16))) continue;
+            int v = w1 & 0x8000 ? size - 1 - (y - top) : y - top;
+            for (int x = left; x < left + size && x < SCHED_WIDTH + FLAT_SIDE; x++) {
+                if (x < -FLAT_SIDE || (x >= 0 && x < SCHED_WIDTH)) continue;
+                int u = w1 & 0x4000 ? size - 1 - (x - left) : x - left;
+                unsigned tile = ((((w1 & 255u) >> 4) + (unsigned)v / 8u) << 4) |
+                                (((w1 & 15u) + (unsigned)u / 8u) & 15u);
+                unsigned addr = (base + tile * 16u + ((unsigned)v & 7u)) & 0x7fffu;
+                uint32_t bits = (sc->vram[addr] | ((uint32_t)sc->vram[(addr + 8) & 0x7fff] << 16))
+                                >> (7 - (u & 7));
+                unsigned ci = (bits & 1u) | ((bits >> 7) & 2u) | ((bits >> 14) & 4u) | ((bits >> 21) & 8u);
+                if (ci) {
+                    uint8_t bgr[3];
+                    palette_bgr(sc->cgram[pal + ci], r ? r->brightness : sc->brightness, bgr);
+                    flat_sprite_pixel(x, y, bgr, tag);
+                }
+            }
+        }
+    }
+    if (sc->mode != CT_SCENE_FIELD) return;
+    /* The engine can cull an entire actor from OAM before it leaves the
+       wider view. The module must confirm the live pose AND its palette.
+       Treat unreported priorities conservatively, beneath high BG tiles. */
+    static uint8_t pose_pixels[128 * 128 * 4];
+    for (int k = 0; k < sc->n_objects && k < CT_SCENE_MAX_OBJECTS; k++) {
+        const ct_scene_object *o = &sc->object[k];
+        int sx = o->x - sc->camera_x, sy = o->y - sc->camera_y;
+        if (o->n_pieces || (sx >= 0 && sx < SCHED_WIDTH) || sx < -FLAT_SIDE - 128 ||
+            sx >= SCHED_WIDTH + FLAT_SIDE + 128 || sy < -128 || sy >= SCHED_HEIGHT + 128 ||
+            o->x < 0 || o->y < 0 || !s3d_room_contains_cell(o->x / 16, o->y / 16)) continue;
+        const ct_scene_cell *cell = &sc->cells[(o->y / 16) * CT_SCENE_MAX_CELLS + o->x / 16];
+        if (cell->cls != CT_CELL_FLOOR || (cell->flags & CT_CELL_OVERHEAD)) continue;
+        ct_scene_pose pose;
+        if (ct_scene_drawable_pose_of(k, &pose, pose_pixels, 128 * 128) ||
+            pose.w > 128 || pose.h > 128) continue;
+        int left = sx - pose.origin_x, top = sy - pose.origin_y;
+        for (int y = top < 0 ? 0 : top; y < top + pose.h && y < SCHED_HEIGHT; y++) {
+            const sched_flat_line *r = st->flat_lines ? &st->flat_lines[y] : NULL;
+            if (r && (!r->brightness || !(r->main & 16))) continue;
+            for (int x = left < -FLAT_SIDE ? -FLAT_SIDE : left;
+                 x < left + pose.w && x < SCHED_WIDTH + FLAT_SIDE; x++) {
+                if (x >= 0 && x < SCHED_WIDTH) continue;
+                int u = pose.hflip ? pose.w - 1 - (x - left) : x - left;
+                int v = pose.vflip ? pose.h - 1 - (y - top) : y - top;
+                const uint8_t *p = pose_pixels + 4 * (v * pose.w + u);
+                if (p[3]) {
+                    uint16_t col = (p[0] >> 3) | (uint16_t)(p[1] >> 3) << 5 |
+                                   (uint16_t)(p[2] >> 3) << 10;
+                    uint8_t bgr[3];
+                    palette_bgr(col, r ? r->brightness : sc->brightness, bgr);
+                    flat_sprite_pixel(x, y, bgr, 0xa4);
+                }
+            }
+        }
+    }
+}
+
+/* Recover the fine scroll of the frame that was actually presented.
+   The module's WRAM camera can already describe the next frame. Integer
+   wrap picks the closest displacement (within half an 8-pixel tile).
+   The visible-edge comparison below rejects any ambiguous registration. */
+static int flat_fine_delta(int reg, int camera) { return ((reg - camera + 4) & 7) - 4; }
+
+static void flat_origin(const ct_scene *sc, const sched_flat_line *r, int *dx, int *dy)
+{
+    *dx = *dy = 0;
+    if (sc->mode == CT_SCENE_FIELD && r) {
+        *dx = flat_fine_delta(r->h[0], sc->camera_x);
+        *dy = flat_fine_delta(r->v[0] + 1, sc->camera_y);
+    }
+}
+
+static uint16_t flat_color_math(uint16_t main, uint16_t sub, int subtract, int half)
+{
+    unsigned result = 0;
+    for (int shift = 0; shift <= 10; shift += 5) {
+        int a = (main >> shift) & 31, b = (sub >> shift) & 31;
+        int c = subtract ? a - b : a + b;
+        if (c < 0) c = 0;
+        if (half) c /= 2;
+        if (c > 31) c = 31;
+        result |= (unsigned)c << shift;
+    }
+    return (uint16_t)result;
+}
+
+typedef struct { uint8_t color[3], back[3], layer, blayer; } flat_pixel;
+
+static void flat_bg_pixel(const ct_scene *sc, const sched_flat_line *r, unsigned enabled,
+                          int x, int y, flat_pixel *p)
+{
+    int hi0 = 0, hi1 = 0;
+    int a = (enabled & 1) ? scene_bg(sc, 0, x, y, &hi0) : 0;
+    int b = (enabled & 2) ? scene_bg(sc, 1, x, y, &hi1) : 0;
+    uint16_t bg0 = sc->cgram[a > 0 ? a - 1 : 0], bg1 = sc->cgram[b > 0 ? b - 1 : 0];
+    int z0 = a > 0 ? (hi0 ? 12 : 8) : 0, z1 = b > 0 ? (hi1 ? 11 : 7) : 0;
+    uint8_t t0 = a > 0 ? (uint8_t)(z0 << 4) : 5;
+    uint8_t t1 = b > 0 ? (uint8_t)((z1 << 4) | 1) : 5;
+    p->layer = z0 > z1 ? t0 : t1;
+    p->blayer = z0 > z1 ? t1 : t0;
+    unsigned brightness = r ? r->brightness : sc->brightness;
+    uint16_t col = z0 > z1 ? bg0 : bg1;
+    if (r && (r->math & (1 << (p->layer & 7)))) {
+        int overlay = r->add_sub && (r->sub & 4) ? scene_bg(sc, 2, x, y, NULL) : 0;
+        uint16_t sub = overlay > 0 ? sc->cgram[overlay - 1] : r->fixed_color;
+        col = flat_color_math(col, sub, r->subtract, r->half && (overlay > 0 || !r->add_sub));
+        p->layer |= 8;
+    }
+    palette_bgr(col, brightness, p->color);
+    palette_bgr(z0 > z1 ? bg1 : bg0, brightness, p->back);
+}
+
+/* Match real scanline output, including effect pixels. Check both seams
+   independently so the dominant centre cannot conceal a misaligned edge.
+   A subscreen BG3 must have the same scroll as the field BGs and its
+   visible tilemap must agree with the exported full map. */
+static int flat_matches_lines(const ct_scene *sc, const sched_ppu_state *st,
+                              const uint8_t *bgrx, const uint8_t *layers)
+{
+    int n[2] = {0}, bad[2] = {0}, overlay_total = 0, overlay_bad = 0;
+    for (int y = 0; y < SCHED_HEIGHT; y++) {
+        const sched_flat_line *r = &st->flat_lines[y];
+        if (!r->brightness) continue;
+        if (!r->valid || !(r->main & 3) || (r->math && (r->math & 16)) ||
+            (r->math && r->add_sub && (r->sub & ~4))) return 0;
+        int overlay = r->math && r->add_sub && (r->sub & 4);
+        if (overlay && (sc->mode != CT_SCENE_FIELD ||
+            !sc->layer[2].present || !sc->layer[2].tiles || sc->layer[2].bpp != 2)) return 0;
+        for (int l = 0; l < 3; l++) {
+            if (!(l == 2 ? overlay : (r->main & (1 << l)))) continue;
+            if (!sc->layer[l].present || !sc->layer[l].tiles ||
+                sc->layer[l].bpp != (l == 2 ? 2 : 4) || sc->layer[l].chr_base != r->chr[l] ||
+                (sc->mode == CT_SCENE_FIELD && (r->h[l] != r->h[0] || r->v[l] != r->v[0]))) return 0;
+        }
+        if (y % 5 != 2) continue;
+        int dx, dy;
+        flat_origin(sc, r, &dx, &dy);
+        for (int side = 0; side < 2; side++)
+            for (int i = 1; i <= 64; i += 5) {
+                int x = side ? SCHED_WIDTH - 1 - i : i, k = y * SCHED_WIDTH + x;
+                unsigned layer = layers[k] & 7;
+                if (overlay) {
+                    int tx = (x + r->h[2]) >> 3, ty = (y + 1 + r->v[2]) >> 3;
+                    int hw = r->map[2] + (ty & 31) * 32 + (tx & 31);
+                    if ((tx & 32) && (r->wider & 4)) hw += 0x400;
+                    if ((ty & 32) && (r->higher & 4)) hw += (r->wider & 4) ? 0x800 : 0x400;
+                    int mx = sc->camera_x + x + dx, my = sc->camera_y + y + dy;
+                    if (mx < 0 || my < 0 || mx >= sc->map_w * 16 || my >= sc->map_h * 16) return 0;
+                    uint16_t expected = sc->layer[2].tiles[(my / 8) * CT_SCENE_STRIDE + mx / 8];
+                    overlay_total++;
+                    overlay_bad += expected != sc->vram[hw & 0x7fff];
+                }
+                if (layer > 1) continue;
+                flat_pixel p;
+                flat_bg_pixel(sc, r, r->main, x + dx, y + dy, &p);
+                const uint8_t *shown = bgrx + k * 4;
+                n[side]++;
+                if ((p.layer & 15) != (layers[k] & 15) ||
+                    abs(shown[0] - p.color[0]) > 8 || abs(shown[1] - p.color[1]) > 8 ||
+                    abs(shown[2] - p.color[2]) > 8) bad[side]++;
+            }
+    }
+    return n[0] >= 16 && n[1] >= 16 && bad[0] * 10 <= n[0] && bad[1] * 10 <= n[1] &&
+           overlay_bad * 20 <= overlay_total;
+}
+
+static int flat_map_frame(const ct_scene *sc, const sched_ppu_state *st, const uint8_t *bgrx,
+                          const uint8_t *layers, const uint8_t *behind, const uint8_t *blayers)
+{
+    int field = sc->mode == CT_SCENE_FIELD;
+    if (field) {
+        if ((!g.s3.have_map || sc->map_generation != g.s3.map_gen ||
+             g.s3.map_mode != CT_SCENE_FIELD || !s3d_room_matches(sc) ||
+             s3d_empty_hash(sc) != g.s3.empty_hash) && s3d_update(sc)) return 0;
+        int x0, z0, x1, z1;
+        s3d_map_bounds(&x0, &z0, &x1, &z1);
+        if (x1 - x0 < SCHED_WIDTH + 2 * FLAT_SIDE - 1) return 0;
+    }
+    for (int y = 0; y < SCHED_HEIGHT; y++) {
+        const sched_flat_line *r = st->flat_lines ? &st->flat_lines[y] : NULL;
+        int dx, dy;
+        flat_origin(sc, r, &dx, &dy);
+        memcpy(flat_frame.color[y][FLAT_SIDE], bgrx + 4 * y * SCHED_WIDTH, 4 * SCHED_WIDTH);
+        memcpy(flat_frame.behind[y][FLAT_SIDE], behind + 4 * y * SCHED_WIDTH, 4 * SCHED_WIDTH);
+        memcpy(flat_frame.layer[y] + FLAT_SIDE, layers + y * SCHED_WIDTH, SCHED_WIDTH);
+        memcpy(flat_frame.blayer[y] + FLAT_SIDE, blayers + y * SCHED_WIDTH, SCHED_WIDTH);
+        for (int i = 0; i < 2 * FLAT_SIDE; i++) {
+            int x = i < FLAT_SIDE ? i - FLAT_SIDE : SCHED_WIDTH + i - FLAT_SIDE;
+            int mx = sc->camera_x + x + dx, my = sc->camera_y + y + dy;
+            int col = x + FLAT_SIDE;
+            uint8_t *dst = flat_frame.color[y][col], *back = flat_frame.behind[y][col];
+            if ((r && !r->brightness) || mx < 0 || my < 0 || mx >= 16 * sc->map_w || my >= 16 * sc->map_h ||
+                (field && !s3d_room_contains_cell(mx / 16, my / 16))) {
+                memset(dst, 0, 4);
+                memset(back, 0, 4);
+                flat_frame.layer[y][col] = flat_frame.blayer[y][col] = 5;
+                continue;
+            }
+            flat_pixel p;
+            flat_bg_pixel(sc, r, r ? r->main : st->main_enabled, x + dx, y + dy, &p);
+            memcpy(dst, p.color, 3);
+            memcpy(back, p.back, 3);
+            dst[3] = back[3] = 255;
+            flat_frame.layer[y][col] = p.layer;
+            flat_frame.blayer[y][col] = p.blayer;
+        }
+    }
+    if (sc->oam && (st->flat_lines || (st->main_enabled & 16))) flat_side_sprites(sc, st);
+    return flat_targets_ready();
 }
 
 static int s3d_has_color_math(const uint8_t *layers)
@@ -2940,7 +3329,7 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
         t0 = SDL_GetPerformanceCounter();
     }
     uint64_t tc = SDL_GetPerformanceCounter();
-    wide_active = 0;
+    wide_active = flat_wide_active = 0;
     int px, py, pw, ph;
     picture_rect(ow, oh, &px, &py, &pw, &ph);
     const settings *s = &presets[cur_preset];
@@ -2996,27 +3385,50 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
     p_glDisable(GL_SCISSOR_TEST);
     p_glBindVertexArray(g.vao);
 
+    int have_behind = behind && behind_layers;
+    if (!have_behind) { behind = bgrx; behind_layers = layers; }
+    g.pack_on = g.pack_entries > 0 && g.pack_map != NULL;
+    const ct_scene *sc = g.s3.scene;
+    int have_scene = g.s3.ok && sc &&
+                         (sc->mode == CT_SCENE_FIELD || sc->mode == CT_SCENE_WORLD || sc->mode == CT_SCENE_BATTLE) && sc->vram && sc->cgram && sc->map_w && sc->map_h &&
+                         !s3d_scene_exact_2d(sc) &&
+                         !(st && st->mode == 7) &&
+                         (sc->mode != CT_SCENE_FIELD || sc->player < sc->n_objects) &&
+                         !(st && !((st->main_enabled | st->sub_enabled) & 3));
+    int flat_candidate = have_scene && aspect_mode == HD2D_ASPECT_WIDE && ow * 3 > oh * 4 &&
+                         !debug_view && st && st->mode == 1 && (st->flat_lines || !st->forced_blank) &&
+                         !(sc->flags & CT_SCENE_SCRIPTED) && !sc->wrap && sc->cell_px == 16 &&
+                         sc->cells && (sc->mode == CT_SCENE_FIELD ||
+                         (battle && (sc->flags & CT_SCENE_BATTLE_WIDE))) &&
+                         !g.pack_on;
+    int matches = have_scene && (s->scene3d || flat_candidate) &&
+                  s3d_scene_matches_console(sc, bgrx, layers, st, ui_z) &&
+                  !s3d_has_color_math(layers);
+    int safe3 = s->scene3d && matches;
+    int flat_safe = flat_candidate && !safe3 && flat_layers_supported(sc, layers, st, ui_z) &&
+                    (st->flat_lines ? flat_matches_lines(sc, st, bgrx, layers) : matches);
+    if (s3d_gate_step(&flat_gate, sc, flat_safe, !offscreen))
+        flat_wide_active = flat_map_frame(sc, st, bgrx, layers, behind, behind_layers);
+    int sw = flat_wide_active ? FLAT_WIDTH : SCHED_WIDTH;
     /* Uploads. */
     uint64_t tu = SDL_GetPerformanceCounter();
     prof_mark("start");
-    bind_tex(0, g.t_color);
-    p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SCHED_WIDTH, SCHED_HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE,
-                      bgrx);
-    bind_tex(1, g.t_layer);
-    p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SCHED_WIDTH, SCHED_HEIGHT, GL_RED_INTEGER,
-                      GL_UNSIGNED_BYTE, layers);
+    bind_tex(0, flat_wide_active ? g.wide.color : g.t_color);
+    p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, sw, SCHED_HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE,
+                      flat_wide_active ? &flat_frame.color[0][0][0] : bgrx);
+    bind_tex(1, flat_wide_active ? g.wide.layer : g.t_layer);
+    p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, sw, SCHED_HEIGHT, GL_RED_INTEGER,
+                      GL_UNSIGNED_BYTE, flat_wide_active ? &flat_frame.layer[0][0] : layers);
     /* Without the behind G-buffer the front layer stands in for it: the
        planes then match the old single-plane depth of field, and the
        tilt is off (it would have nothing to reveal). */
-    int have_behind = behind && behind_layers;
-    bind_tex(3, g.t_behind);
-    p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SCHED_WIDTH, SCHED_HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE,
-                      have_behind ? behind : bgrx);
-    bind_tex(4, g.t_blayer);
-    p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SCHED_WIDTH, SCHED_HEIGHT, GL_RED_INTEGER,
-                      GL_UNSIGNED_BYTE, have_behind ? behind_layers : layers);
+    bind_tex(3, flat_wide_active ? g.wide.behind : g.t_behind);
+    p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, sw, SCHED_HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE,
+                      flat_wide_active ? &flat_frame.behind[0][0][0] : behind);
+    bind_tex(4, flat_wide_active ? g.wide.blayer : g.t_blayer);
+    p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, sw, SCHED_HEIGHT, GL_RED_INTEGER,
+                      GL_UNSIGNED_BYTE, flat_wide_active ? &flat_frame.blayer[0][0] : behind_layers);
     /* port: the asset pack's per-pixel map, when there is one */
-    g.pack_on = g.pack_entries > 0 && g.pack_map != NULL;
     if (g.pack_on) {
         bind_tex(5, g.t_pack_map);
         p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SCHED_WIDTH, SCHED_HEIGHT, GL_RGBA_INTEGER,
@@ -3032,25 +3444,17 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
     p_glUniform1i(U(P_EMIT, "uLayer"), 1);
     p_glUniform1i(U(P_EMIT, "uUiZ"), ui_z);
     p_glUniform1f(U(P_EMIT, "uThreshold"), 0.66f);
-    draw_to(g.emit[0].fbo, g.emit[0].w, g.emit[0].h);
-    gauss(&g.emit[0], &g.emit[1], &g.emit[0]);
-    gauss(&g.emit[0], &g.emit[1], &g.emit[0]);
+    target *emit = flat_wide_active ? g.wide_emit : g.emit;
+    draw_to(emit[0].fbo, emit[0].w, emit[0].h);
+    gauss(&emit[0], &emit[1], &emit[0]);
+    gauss(&emit[0], &emit[1], &emit[0]);
     prof_mark("emit");
-    bind_tex(0, g.t_color);
-    bind_tex(1, g.t_layer);
+    bind_tex(0, flat_wide_active ? g.wide.color : g.t_color);
+    bind_tex(1, flat_wide_active ? g.wide.layer : g.t_layer);
 
     /* The 3D diorama is allowed only when its map agrees with the console's
        visible BG pixels. A missing or mismatched scene goes straight to 2D;
        fading an old 3D frame would briefly show the wrong map. */
-    const ct_scene *sc = g.s3.scene;
-    int scene_candidate = s->scene3d && g.s3.ok && sc &&
-                         (sc->mode == CT_SCENE_FIELD || sc->mode == CT_SCENE_WORLD || sc->mode == CT_SCENE_BATTLE) && sc->vram && sc->cgram && sc->map_w && sc->map_h &&
-                         !s3d_scene_exact_2d(sc) &&
-                         !(st && st->mode == 7) &&
-                         (sc->mode != CT_SCENE_FIELD || sc->player < sc->n_objects) &&
-                         !(st && !((st->main_enabled | st->sub_enabled) & 3));
-    int scene_matches = scene_candidate && s3d_scene_matches_console(sc, bgrx, layers, st, ui_z);
-    int safe3 = scene_candidate && scene_matches && !s3d_has_color_math(layers);
     int want3 = s3d_gate_step(&scene_gate, sc, safe3, !offscreen);
     battle_status = !battle ? 0 : !s->effects ? 1 : want3 ? 3 : 2;
     int focus_change = 0;
@@ -3087,6 +3491,10 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
         }
     }
 
+    if (flat_wide_active) {
+        pw = (int)lroundf(pw * ((float)FLAT_WIDTH / SCHED_WIDTH));
+        px = (ow - pw) / 2;
+    }
     if (resize(ow, oh, pw, ph)) return;
 
     if (amt3 < 1.0f)
@@ -3115,7 +3523,7 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
     if (amt3 > 0.0f) {
         if (want3)
             s3d_box_mask(sc, bgrx, layers, ui_z);
-        if (want3 && s3d_render(sc, s, pw, ph, ui_z, scene_amt)) {
+        if (want3 && s3d_render(sc, s, pw, ph, ui_z, scene_amt, st && (st->main_enabled & 0x10))) {
             if (wide_active) {
                 wide_active = 0;
                 picture_rect(ow, oh, &px, &py, &pw, &ph);

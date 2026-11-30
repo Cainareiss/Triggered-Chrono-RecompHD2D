@@ -61,6 +61,9 @@ int colorIndex(uint tile, ivec2 p)
 // for a (tile, palette); the console's pixels are the default.
 uniform usampler2D uPackRects;   // per entry: (page, x, y, w), (h, src w, src h, 0)
 uniform highp sampler2DArray uPackAtlas;
+#if !defined(WORLD_MAP) && !defined(MODEL) && !defined(SHADOW_PASS)
+uniform sampler2D uSidePoses;
+#endif
 #ifndef SHADOW_PASS
 // Asset packs (docs/ASSET-PACKS.md): BG tiles with a replacement. The
 // lookup is by (VRAM address / 8, palette, + 8 for sprites), filled each
@@ -74,6 +77,10 @@ vec4 tileTexel(uint tile, vec2 uv)
 #ifndef SHADOW_PASS
     // Derivatives here, where the control flow is still uniform.
     vec2 duvx = dFdx(uv), duvy = dFdy(uv);
+#endif
+#if !defined(WORLD_MAP) && !defined(MODEL) && !defined(SHADOW_PASS)
+    if ((tile & (1u << 27)) != 0u)
+        return texelFetch(uSidePoses, ivec2(floor(uv)), 0);
 #endif
     if ((tile & (1u << 26)) != 0u) {   // S3D_PACKED: a whole picture (a pose), uv 0-8 across it
         int i = int(tile & 0x3FFFFu);
@@ -151,6 +158,12 @@ void main()
         discard;
     return;
 #endif
+#if !defined(WORLD_MAP) && !defined(MODEL)
+    // A side-only billboard is clipped to the extension; its partial
+    // silhouette must not introduce a new shadow in the original view.
+    if ((vTile & (1u << 27)) != 0u)
+        discard;
+#endif
 #ifdef WORLD_MAP
     uint ni = (vTile >> 20u) & 7u;
     bool flat_ = (vTile & (1u << 19)) != 0u && (vTile & (1u << 25)) != 0u;
@@ -205,7 +218,7 @@ vec4 tileTexelAA(uint tile, vec2 uv)
     // slant): close up one texel covers several pixels and a single read is
     // already even, and the four reads cost most of the frame.
     float span = max(dot(dx, dx), dot(dy, dy));   // (0.3 * texels per pixel)^2
-    if (uSmooth == 0 || (tile & (1u << 26)) != 0u)   // packed pictures: filtered already
+    if (uSmooth == 0 || (tile & ((1u << 26) | (1u << 27))) != 0u)   // packed pictures: filtered already
         return tileTexel(tile, uv);
     if (span < 0.0225) {
         // port: magnified (close up, most of the screen): "sharp bilinear",

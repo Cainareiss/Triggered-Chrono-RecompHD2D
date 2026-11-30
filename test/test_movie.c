@@ -43,6 +43,23 @@ int main(int argc,char **argv)
     assert(!movie_find(roots,2,"../valid.mpg",p,sizeof p));
     assert(!movie_find(roots,2,"abertura.mpg",p,sizeof p) && !p[0]);
     char tiny[3];assert(!movie_find(roots,2,"teste.mpg",tiny,sizeof tiny));
+    char fallback[4096], expected[4096];
+    snprintf(fallback, sizeof fallback, "%s/second", argv[1]);
+    const char *installations[] = {NULL, "", argv[1], fallback};
+    const char *filenames[] = {"abertura.mpg", "m1_ds.mpg", "m2_ds.mpg",
+        "m3_ds.mpg", "m4_ds.mpg", "m5_ds.mpg", "m6_ds.mpg", "m7_ds.mpg",
+        "enosp1_ds.mpg", "enosp2_ds.mpg"};
+    assert(sizeof filenames / sizeof filenames[0] == MOVIE_CATALOG_COUNT);
+    for (int i = 0; i < MOVIE_CATALOG_COUNT; i++) {
+        assert(!strcmp(movie_catalog[i].filename, filenames[i]) && movie_catalog[i].title[0]);
+        assert(movie_find(installations, 4, filenames[i], p, sizeof p));
+        snprintf(expected, sizeof expected, "%s/%sCUTSCENES/%s",
+                 argv[1], i == 1 ? "" : "second/", filenames[i]);
+        assert(!strcmp(p, expected));
+    }
+    assert(!movie_find(installations, 4, "unknown.mpg", p, sizeof p) && !p[0]);
+    assert(!movie_find(installations, 4, NULL, p, sizeof p) && !p[0]);
+    assert(!movie_find(NULL, 1, "m1_ds.mpg", p, sizeof p) && !p[0]);
     int x,y,w,h;movie_fit(1920,1080,4.0/3,&x,&y,&w,&h);
     assert(x==240 && y==0 && w==1440 && h==1080);
     movie_fit(800,600,16.0/9,&x,&y,&w,&h);

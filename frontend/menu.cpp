@@ -65,6 +65,7 @@ struct Menu {
     int n_glyphs;
     ImTextureData *preview;
     ImTextureData *movie;
+    Uint32 movie_hint_start;
     const setting *preview_of;
     unsigned preview_gen;
     ImVector<ImTextureData *> retired;
@@ -1129,12 +1130,16 @@ int menu_draw_movie(const uint8_t *rgba, int w, int h, double aspect)
     if (!M.have_host || !rgba || w <= 0 || h <= 0) return -1;
     if (!M.ready) setup();
     collect_retired();
+    if (!M.movie) M.movie_hint_start = SDL_GetTicks();
     bool same = M.movie && M.movie->Width == w && M.movie->Height == h;
     if (!same) { retire_texture(M.movie); M.movie = make_texture(w, h); }
     memcpy(M.movie->GetPixels(), rgba, (size_t)w*h*4);
     if (M.movie->Status == ImTextureStatus_OK) {
         ImTextureRect r = {0,0,(unsigned short)w,(unsigned short)h};
-        M.movie->Updates.push_back(r); M.movie->UpdateRect = M.movie->UsedRect = r;
+        /* Each movie frame replaces the entire texture. Keeping the old
+           rectangles would upload the picture once for every previous frame. */
+        M.movie->Updates.resize(1);
+        M.movie->Updates[0] = M.movie->UpdateRect = M.movie->UsedRect = r;
         M.movie->SetStatus(ImTextureStatus_WantUpdates);
     }
     if (M.host.ren) ImGui_ImplSDLRenderer2_NewFrame();
@@ -1147,9 +1152,11 @@ int menu_draw_movie(const uint8_t *rgba, int w, int h, double aspect)
     movie_fit((int)io.DisplaySize.x,(int)io.DisplaySize.y,aspect,&x,&y,&dw,&dh);
     dl->AddRectFilled(ImVec2(0,0),io.DisplaySize,IM_COL32(0,0,0,255));
     dl->AddImage(M.movie->GetTexRef(),ImVec2((float)x,(float)y),ImVec2((float)(x+dw),(float)(y+dh)));
-    const char *help = "X / Espaco: pausar ou continuar    Circulo / Options / Esc: pular";
-    dl->AddRectFilled(ImVec2(0,io.DisplaySize.y-32),io.DisplaySize,IM_COL32(0,0,0,200));
-    dl->AddText(M.font,18,ImVec2(12,io.DisplaySize.y-26),IM_COL32(255,255,255,255),help);
+    if (SDL_GetTicks() - M.movie_hint_start < 3000) {
+        dl->AddRectFilled(ImVec2(0,io.DisplaySize.y-32),io.DisplaySize,IM_COL32(0,0,0,200));
+        dl->AddText(M.font,18,ImVec2(12,io.DisplaySize.y-26),IM_COL32(255,255,255,255),
+                    "X / Espaço para pausar     Círculo / Options para pular");
+    }
     ImGui::Render();
     if (M.host.ren) ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(),M.host.ren);
     else {

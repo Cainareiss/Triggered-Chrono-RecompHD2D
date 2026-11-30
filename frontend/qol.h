@@ -52,6 +52,8 @@ typedef struct {
     void (*pacing_reset)(void);
     /* settings.ini, after a toggle here. */
     void (*save_settings)(void);
+    /* The complete state, including the game timeline, has been restored. */
+    void (*state_loaded)(void);
 } qol_host;
 
 /* Options and settings, before qol_init. */

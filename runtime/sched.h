@@ -131,6 +131,15 @@ int sched_prov_on(void);
 const sched_prov_px *sched_prov(void);
 const sched_vmem *sched_prov_mem(void);
 
+/* Registers at the start of a visible scanline. VBlank itself can be
+   forced blank or already configured for the following frame. */
+typedef struct {
+    uint16_t h[3], v[3], chr[3], map[3], fixed_color;
+    uint8_t wider, higher, brightness, main, sub, math, subtract, half, add_sub;
+    uint8_t valid;
+} sched_flat_line;
+void sched_set_flat_capture(int on);
+
 /* port: PPU state latched with the last frame (at VBlank), for
    renderers that treat scenes differently. */
 typedef struct {
@@ -142,6 +151,7 @@ typedef struct {
     uint8_t forced_blank;
     uint8_t math_enabled;      /* CGADSUB layer bits */
     uint8_t add_subscreen, subtract_color, half_color;
+    const sched_flat_line *flat_lines; /* SCHED_HEIGHT lines, only when requested */
 } sched_ppu_state;
 const sched_ppu_state *sched_ppu_state_get(void);
 
