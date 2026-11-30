@@ -1,5 +1,11 @@
 version = 1
 
+[[annotations]]
+path = "third_party/pl_mpeg/pl_mpeg.h"
+precedence = "override"
+SPDX-FileCopyrightText = "Dominic Szablewski"
+SPDX-License-Identifier = "MIT"
+
 # Licensing map for chrono-trigger-recomp.
 #
 # The project as a whole is distributed under GPL-3.0-or-later. It is built on

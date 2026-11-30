@@ -58,6 +58,9 @@ void menu_tick(unsigned ms);
 /* Draw the menu over what is in the window's back buffer (or the SDL
    renderer's target) at w x h pixels; the caller presents. */
 void menu_draw(int w, int h);
+/* Unfiltered full-frame movie, aspect preserved with black bars. */
+int menu_draw_movie(const uint8_t *rgba, int w, int h, double aspect);
+void menu_movie_release(void);
 /* Read back what is in the back buffer (after menu_draw, before the
    present) and write it to path as PNG. 0 on success. */
 int menu_shot(const char *path, int w, int h);

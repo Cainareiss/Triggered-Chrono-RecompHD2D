@@ -208,7 +208,8 @@
 #include "hd2d/osd_font.h" /* port: the co-op turn tag */
 #include "touch_gl.h"
 #include "qol.h"        /* port: quality of life (save states, fast-forward, ...) */
-#include "menu.h"       /* port: the in-game settings menu */
+#include "menu.h"
+#include "movie_player.h"       /* port: the in-game settings menu */
 #include "settings.h"   /* port: the settings registry the menu shows */
 #include "padtest.h"    /* port: the controller test (--pad-test) */
 #include "rumble.h"     /* port: simulated rumble: the events */
@@ -377,6 +378,9 @@ static key_filter keys;
 static uint16_t live_buttons;
 static uint64_t perf_freq, next_frame;
 static int running = 1, fast, log_input, log_audio, log_music;
+static int movie_pending, movie_intro;
+static char movie_status[256] = "MPEG-1 + MP2 (.mpg), ate 720p; MP4/STR/DS ainda nao";
+static void qol_audio_restart(void);
 
 /* port: asset packs (frontend/packs, docs/ASSET-PACKS.md). They live in
    the per-game data folder, <pref path>/packs/NAME; a NAME with a slash
@@ -1282,6 +1286,17 @@ static const char *renderer_status_text(void *u, char *buf, size_t n)
     return "HD-2D sem diorama: use Ativar diorama 3D";
 }
 #endif
+static void request_movie(void *u)
+{
+    movie_pending = (int)(intptr_t)u;
+    menu_close();
+}
+static int get_movie_intro(void *u) { (void)u; return movie_intro; }
+static void set_movie_intro(void *u, int v) { (void)u; movie_intro = !!v; }
+static const char *movie_status_text(void *u, char *buf, size_t n)
+{
+    (void)u; (void)buf; (void)n; return movie_status;
+}
 static const char *const aspect_labels[HD2D_ASPECTS] = {"4:3", "Pixel 8:7", "Stretch"};
 static const char *const dof_labels[3] = {"Off", "Low", "Full"},
                          *const dof_values[3] = {"off", "low", "full"};
@@ -1960,7 +1975,7 @@ static void set_audio_interp(void *u, int v) { (void)u; sched_set_audio_interp(v
 static const char *version_text(void *u, char *buf, size_t n)
 {
     (void)u;
-    snprintf(buf, n, "%s / UPDATE-r7", CT_VERSION);
+    snprintf(buf, n, "%s / UPDATE-r8", CT_VERSION);
     return buf;
 }
 static const char *license_text(void *u, char *buf, size_t n)
@@ -2219,6 +2234,18 @@ static void register_settings(void)
         .label = "Test rumble", .category = "Controls", .type = SETTING_ACTION,
         .run = run_rumble_test, .enabled = rumble_is_on,
         .help = "A short pulse on every controller in play, at the strength set."});
+
+    settings_register(&(setting){.label="Estado dos filmes",.category="Filmes",
+        .type=SETTING_INFO,.text=movie_status_text});
+    settings_register(&(setting){.label="Reproduzir clipe de teste",.category="Filmes",
+        .type=SETTING_ACTION,.run=request_movie,.user=(void *)(intptr_t)2,
+        .help="Reproduz CUTSCENES/teste.mpg. X pausa; Circulo ou Options pula. O jogo fica parado."});
+    settings_register(&(setting){.label="Reproduzir abertura",.category="Filmes",
+        .type=SETTING_ACTION,.run=request_movie,.user=(void *)(intptr_t)1,
+        .help="Procura CUTSCENES/abertura.mpg. MPEG-1 com audio MP2, ate 1280x720. Nao basta renomear MP4."});
+    settings_register(&(setting){.key="movie_intro",.label="Abertura ao iniciar partida",.category="Filmes",
+        .type=SETTING_BOOL,.get=get_movie_intro,.set=set_movie_intro,
+        .help="Opcional, desativado por padrao. Reproduz abertura.mpg antes do primeiro quadro; nao ao retomar um save."});
 
     /* Co-op */
     settings_register(&(setting){
@@ -3017,6 +3044,49 @@ static void menu_run(long f)
         sched_set_behind(hd2d_wants_behind());
 }
 
+static int movie_present(const uint8_t *rgba, int w, int h, double aspect, void *u)
+{
+    (void)u;
+    if (menu_draw_movie(rgba,w,h,aspect)) return -1;
+    if (hd2d_mode) SDL_GL_SwapWindow(win); else SDL_RenderPresent(ren);
+    return 0;
+}
+static void play_requested_movie(void)
+{
+    int which = movie_pending; movie_pending = 0;
+    const char *name = which == 2 ? "teste.mpg" : "abertura.mpg";
+    char path[4096];
+#ifdef CT_PS5
+    mkdir("/data/ct-recomp",0777);
+    mkdir("/data/ct-recomp/CUTSCENES",0777);
+    const char *roots[] = {"/data/ct-recomp",ps5_program_dir(),"/app0",
+                           "/mnt/usb0/ct-recomp","/mnt/usb1/ct-recomp"};
+#else
+    mkdir("CUTSCENES",0777);
+    const char *roots[] = {"."};
+#endif
+    if (!movie_find(roots,sizeof roots/sizeof roots[0],name,path,sizeof path)) {
+        snprintf(movie_status,sizeof movie_status,"Arquivo ausente: CUTSCENES/%s",name);
+        osd_show(movie_status); return;
+    }
+    rumble_out_stop_all();
+    bindings_keys_release();
+    movie_host h={win,hd2d_mode?NULL:ren,audio,
+        mute_run || (mute_unfocused && !focused) ? 0 : volume,movie_present,NULL};
+    long before = sched_frame_count();
+    int result = movie_play(&h,path,movie_status,sizeof movie_status);
+    menu_movie_release();
+    if (result >= 0) snprintf(movie_status,sizeof movie_status,"%s",result==1?"Filme pulado":result==2?"Reproducao encerrada":"Filme concluido");
+    fprintf(stderr,"cutscenes: game frame before=%ld after=%ld; %s\n",before,sched_frame_count(),movie_status);
+    if (result==2) running=0;
+    qol_audio_restart();
+    menu_hold_mask=1;
+    focused=(SDL_GetWindowFlags(win)&SDL_WINDOW_INPUT_FOCUS)!=0;
+    poll_input(sched_frame_count());
+    next_frame=SDL_GetPerformanceCounter(); pace.last=0;
+    osd_show(movie_status);
+}
+
 static void menu_report(void)
 {
     if (menu_opened_count())
@@ -3313,7 +3383,7 @@ static int open_window(const char *title, int scale, int fullscreen)
     }
     choose_pacing();
     {   /* port: the menu draws over this window (set up when first opened) */
-        menu_host mh = {win, hd2d_mode ? NULL : ren, gl_es, APP_NAME, CT_VERSION " / UPDATE-r7"};
+        menu_host mh = {win, hd2d_mode ? NULL : ren, gl_es, APP_NAME, CT_VERSION " / UPDATE-r8"};
         menu_init(&mh);
         menu_ready = 1;
         cursor_shown = !game_mode;
@@ -4015,7 +4085,12 @@ int main(int argc, char **argv)
     /* Everything per frame happens in on_frame, at the frame edge; this
        loop only keeps the scheduler running. port: QOL pauses it (qol_idle)
        and saves and loads states between frames. */
+    if (movie_intro && sched_frame_count()==0) movie_pending=1;
+#ifdef CT_PS5
+    mkdir("/data/ct-recomp/CUTSCENES",0777);
+#endif
     while (running && (frames < 0 || sched_frame_count() < frames)) {
+        if (movie_pending) { play_requested_movie(); continue; }
         if (menu_is_open()) {   /* port: the menu (menu.h): the game waits */
             menu_run(sched_frame_count());
             continue;

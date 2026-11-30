@@ -42,7 +42,7 @@ args=(-DCMAKE_BUILD_TYPE=Release -DCMAKE_VERBOSE_MAKEFILE=OFF -DCT_PS5_TITLE=ON
 [ -n "${CT_ROM:-}" ] || args+=(-DCT_ENGINE_ONLY=ON)
 "$sdk/bin/prospero-cmake" -S "$src" -B "$objs" "${args[@]}"
 libs=(ct_input ct_hd2d ct_packs ct_hdtext ct_menu ct_imgui ct_sched ct_interp ct_runtime
-      ct_snes_vendor ct_tables_empty)
+      ct_snes_vendor ct_movies ct_tables_empty)
 cmake --build "$objs" -j "${CT_BUILD_JOBS:-4}" --target "${libs[@]}"
 cmake --build "$objs" -j "${CT_BUILD_JOBS:-4}" --target ct_sdl_engine   # checked frontend objects
 
@@ -85,7 +85,7 @@ for f in scene world_scene sprites audio text rumble; do
         -c "$src/game/ct/$f.c" -o "$objs/game_hooks/$f.o"
     o="$o $objs/game_hooks/$f.o"
 done
-a=$(printf 'lib%s.a ' "${libs[@]:0:10}")
+a=$(printf 'lib%s.a ' "${libs[@]:0:11}")
 "$sdk/bin/ld.lld" -r -o "$app/vendor/ct_all.tmp.o" $o --whole-archive $a --no-whole-archive
 defs=$(readelf -sW "$app/vendor/ct_all.tmp.o" |
        awk '$5=="WEAK" && $7=="UND" && $8 ~ /^ct_/ {print "--defsym=" $8 "=0"}' | sort -u)
@@ -110,7 +110,7 @@ import json
 from pathlib import Path
 p = Path("sce_sys/param.json")
 s = json.loads(p.read_text())
-s["contentVersion"] = "01.000.007"
+s["contentVersion"] = "01.000.008"
 p.write_text(json.dumps(s, indent=2) + "\n")
 PYVERSION
 printf '#define CT_IMPORTS(X)\n' > src/imports.gen.h
@@ -121,4 +121,14 @@ for pass in 1 2 3 4; do
     cmp -s src/imports.gen.h build/imports.prev.h && break
 done
 cmp -s src/imports.gen.h build/imports.prev.h || { echo "import list did not settle" >&2; exit 1; }
+cp -a "$src/packaging/ps5/CUTSCENES" "$app/dist/$TITLE_ID/CUTSCENES"
+# The kit archives before additional game data is copied. Refresh the ZIP.
+python3 - "$app/dist/$TITLE_ID" <<'PYZIP'
+from pathlib import Path
+import sys, zipfile
+p = Path(sys.argv[1])
+with zipfile.ZipFile(p.with_suffix(".zip"), "w", zipfile.ZIP_DEFLATED) as z:
+    for f in sorted(p.rglob("*")):
+        if f.is_file(): z.write(f, Path(p.name) / f.relative_to(p))
+PYZIP
 echo "title folder: $app/dist/$TITLE_ID"

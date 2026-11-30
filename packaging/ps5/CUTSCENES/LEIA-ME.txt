@@ -1,0 +1,19 @@
+PROTOTIPO DE FILMES — CT5 r8
+
+No menu do jogo, abra Filmes > Reproduzir clipe de teste.
+teste.mpg é um padrão de cores em movimento com tom de áudio, criado para
+diagnóstico. Não é um filme de Chrono Trigger.
+
+Sua abertura deve se chamar abertura.mpg e conter vídeo MPEG-1 e áudio MP2.
+Limite inicial: 1280x720, até 60 fps. Também aceita vídeo sem áudio.
+MP4/H.264, MPEG-2 e arquivos brutos STR/DS ainda não são suportados.
+Renomear a extensão não converte o conteúdo.
+
+Você pode copiar arquivos diretamente pelo FTP para /data/ct-recomp/CUTSCENES.
+Essa pasta tem prioridade e sobrevive à troca da pasta do aplicativo.
+X pausa/continua. Círculo ou Options pula. Teclado: espaço pausa; Esc pula.
+O jogo e o MSU ficam parados durante a reprodução.
+
+A abertura automática é opcional, desativada por padrão e só ocorre em uma
+partida iniciada do zero. Filmes de eventos da história ainda não são acionados.
+Ausência ou erro de arquivo mostra uma mensagem e devolve o controle ao jogo.

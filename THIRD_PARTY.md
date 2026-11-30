@@ -180,3 +180,11 @@ reads them to populate `funcs.toml` / `unresolved.toml`.
 `git ls-files` plus a size scan of this repo are run periodically to confirm
 no ROM data or ROM-derived binary assets are tracked. See the setup report
 for the most recent audit.
+
+## Movie prototype (PS5 r8)
+
+PL_MPEG by Dominic Szablewski, MIT, vendored at
+`c871f2be022ece7ef4f64230b4fb8e1fb9eb6023` from
+https://github.com/phoboslab/pl_mpeg. The SPDX identifier and author are in
+`third_party/pl_mpeg/pl_mpeg.h`; the MIT text is in `LICENSES/MIT.txt`. The bundled diagnostic MPEG uses synthetic
+FFmpeg video/audio sources, not game footage.

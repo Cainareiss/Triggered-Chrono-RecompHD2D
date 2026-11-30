@@ -17,6 +17,7 @@ extern "C" {
 #include "glyphs.h"
 #include "png.h"
 #include "settings.h"
+#include "movie.h"
 }
 
 #include "imgui.h"
@@ -63,6 +64,7 @@ struct Menu {
     GlyphTex glyphs[64];
     int n_glyphs;
     ImTextureData *preview;
+    ImTextureData *movie;
     const setting *preview_of;
     unsigned preview_gen;
     ImVector<ImTextureData *> retired;
@@ -923,6 +925,11 @@ void menu_shutdown(void)
         ImGui::UnregisterUserTexture(M.preview);
         IM_DELETE(M.preview);
     }
+    if (M.movie) {
+        ImGui::UnregisterUserTexture(M.movie);
+        IM_DELETE(M.movie);
+        M.movie = NULL;
+    }
     ImGui::DestroyContext();
     M.ready = 0;
     M.n_glyphs = 0;
@@ -1115,6 +1122,49 @@ void menu_draw(int w, int h)
             bind(0x8D40 /* GL_FRAMEBUFFER */, 0);   /* the window's */
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     }
+}
+
+int menu_draw_movie(const uint8_t *rgba, int w, int h, double aspect)
+{
+    if (!M.have_host || !rgba || w <= 0 || h <= 0) return -1;
+    if (!M.ready) setup();
+    collect_retired();
+    bool same = M.movie && M.movie->Width == w && M.movie->Height == h;
+    if (!same) { retire_texture(M.movie); M.movie = make_texture(w, h); }
+    memcpy(M.movie->GetPixels(), rgba, (size_t)w*h*4);
+    if (M.movie->Status == ImTextureStatus_OK) {
+        ImTextureRect r = {0,0,(unsigned short)w,(unsigned short)h};
+        M.movie->Updates.push_back(r); M.movie->UpdateRect = M.movie->UsedRect = r;
+        M.movie->SetStatus(ImTextureStatus_WantUpdates);
+    }
+    if (M.host.ren) ImGui_ImplSDLRenderer2_NewFrame();
+    else ImGui_ImplOpenGL3_NewFrame();
+    ImGui_ImplSDL2_NewFrame();
+    ImGuiIO &io = ImGui::GetIO();
+    ImGui::NewFrame();
+    ImDrawList *dl = ImGui::GetBackgroundDrawList();
+    int x,y,dw,dh;
+    movie_fit((int)io.DisplaySize.x,(int)io.DisplaySize.y,aspect,&x,&y,&dw,&dh);
+    dl->AddRectFilled(ImVec2(0,0),io.DisplaySize,IM_COL32(0,0,0,255));
+    dl->AddImage(M.movie->GetTexRef(),ImVec2((float)x,(float)y),ImVec2((float)(x+dw),(float)(y+dh)));
+    const char *help = "X / Espaco: pausar ou continuar    Circulo / Options / Esc: pular";
+    dl->AddRectFilled(ImVec2(0,io.DisplaySize.y-32),io.DisplaySize,IM_COL32(0,0,0,200));
+    dl->AddText(M.font,18,ImVec2(12,io.DisplaySize.y-26),IM_COL32(255,255,255,255),help);
+    ImGui::Render();
+    if (M.host.ren) ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(),M.host.ren);
+    else {
+        typedef void (*bind_fn)(unsigned,unsigned);
+        bind_fn bind=(bind_fn)SDL_GL_GetProcAddress("glBindFramebuffer");
+        if (!bind) return -1;
+        bind(0x8D40,0);
+        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    }
+    return 0;
+}
+
+void menu_movie_release(void)
+{
+    retire_texture(M.movie); M.movie=NULL;
 }
 
 void menu_draw_checklist(int w, int h, const char *title, int n, const char *const *labels,
