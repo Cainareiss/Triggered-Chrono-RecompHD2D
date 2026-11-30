@@ -581,6 +581,13 @@ if(SDL2_FOUND)
     add_test(NAME handheld COMMAND test_handheld)
     # port: the Deck-format hidraw reader (frontend/hid_deck.h): reports
     # made from the documented layout, through a fake sysfs and a FIFO
+    add_executable(test_widescreen test/test_widescreen.c)
+    target_include_directories(test_widescreen PRIVATE frontend/hd2d)
+    target_link_libraries(test_widescreen ct_hd2d ct_runtime)
+    target_compile_options(test_widescreen PRIVATE -UNDEBUG)
+    add_test(NAME widescreen COMMAND test_widescreen)
+    set_tests_properties(widescreen PROPERTIES SKIP_RETURN_CODE 77
+        ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy")
     add_executable(test_hd2d_upload test/test_hd2d_upload.c)
     target_include_directories(test_hd2d_upload PRIVATE frontend/hd2d)
     target_link_libraries(test_hd2d_upload ct_hd2d ct_runtime)
@@ -689,6 +696,9 @@ get_property(ct_engine_tests DIRECTORY PROPERTY TESTS)
 set_tests_properties(${ct_engine_tests} PROPERTIES ENVIRONMENT
     "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;XDG_DATA_HOME=${CT_TEST_XDG}/data;XDG_CONFIG_HOME=${CT_TEST_XDG}/config")
 
+if(TARGET test_widescreen)
+    set_tests_properties(widescreen PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy")
+endif()
 if(TARGET test_hd2d_upload)
     set_tests_properties(hd2d_upload PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy")
 endif()

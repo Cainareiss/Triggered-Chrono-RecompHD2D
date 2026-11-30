@@ -20,6 +20,7 @@ uniform sampler2D uBloomB;   // eighth size
 uniform sampler2D uSoft;     // eighth size, unthresholded: side fill
 uniform sampler2D uOrig;     // source size, nearest: the console's frame (.bgr)
 uniform vec4 uRect;          // picture rectangle in output pixels: x, y, w, h (top-left origin)
+uniform vec4 uConsoleRect;  // centred UI footprint, independent of the scene
 uniform vec2 uOut;           // output size
 uniform int uFlip;           // 1: drawing to the window (bottom-left origin)
 uniform vec4 uGrade;         // bloom, exposure, saturation, vignette
@@ -162,7 +163,7 @@ vec3 panels(vec3 c, vec2 fc)
 {
     if (uPanelN == 0 || uPanelStyle == 0)
         return c;
-    vec2 uv = (fc - uRect.xy) / uRect.zw;
+    vec2 uv = (fc - uConsoleRect.xy) / uConsoleRect.zw;
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0))))
         return c;
     vec2 cp = uv * vec2(256.0, 224.0);
@@ -181,8 +182,8 @@ vec3 panels(vec3 c, vec2 fc)
     if (k < 0)
         return c;
     vec4 r = uPanel[k];
-    vec2 s = uRect.zw / vec2(256.0, 224.0);           // output px per console px
-    vec2 size = r.zw * s, lp = fc - (uRect.xy + r.xy * s) - size * 0.5;
+    vec2 s = uConsoleRect.zw / vec2(256.0, 224.0);           // output px per console px
+    vec2 size = r.zw * s, lp = fc - (uConsoleRect.xy + r.xy * s) - size * 0.5;
     float px = s.x, rad = 4.5 * px;
     float d = sdRoundBox(lp, size * 0.5 - 0.75 * px, rad);
     // Past the rounded corner: what is just outside the window.

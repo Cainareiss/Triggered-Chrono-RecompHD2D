@@ -110,7 +110,7 @@ import json
 from pathlib import Path
 p = Path("sce_sys/param.json")
 s = json.loads(p.read_text())
-s["contentVersion"] = "01.000.008"
+s["contentVersion"] = "01.000.009"
 p.write_text(json.dumps(s, indent=2) + "\n")
 PYVERSION
 printf '#define CT_IMPORTS(X)\n' > src/imports.gen.h

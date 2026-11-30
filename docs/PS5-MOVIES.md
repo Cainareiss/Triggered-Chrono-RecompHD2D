@@ -1,5 +1,13 @@
 # r8 — protótipo de filmes no PS5
 
+## Escolha dos vídeos
+
+Em 30/11/2026, Cainã escolheu a conversão **960×720** dos dez filmes extraídos
+por solicitação dele da sua ROM DS. Proporção 4:3, Lanczos + nitidez leve,
+MPEG-1/MP2. A alternativa 256×192 permanece disponível caso 720p pese no PS5.
+São arquivos do usuário, separados do pacote público e do repositório.
+Não é um remaster com IA. A escolha não ativa gatilhos narrativos ainda ausentes.
+
 ## Teste direto no console
 
 1. Instale a pasta completa PPSA28361 com o jogo fechado. Preserve

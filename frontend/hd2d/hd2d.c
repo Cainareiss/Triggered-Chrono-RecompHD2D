@@ -491,6 +491,8 @@ static int smooth_3d = 1;   /* port: pixel-art smoothing in the 3D view */
 void hd2d_set_smooth(int on) { smooth_3d = on != 0; }
 int hd2d_smooth(void) { return smooth_3d; }
 int hd2d_aspect(void) { return aspect_mode; }
+static int wide_active;
+int hd2d_widescreen_active(void) { return wide_active; }
 void hd2d_set_timing(int on) { timing = on; }
 static int battle_mode = HD2D_BATTLE_HD;
 static int battle_status;
@@ -1563,7 +1565,7 @@ static void post(const settings *s, int px, int py, int pw, int ph, int ow, int 
        picture, only made when the picture leaves part of the output
        uncovered. One pass reads the picture for both: quarter[0] gets the
        bloom source, quarter[1] the plain copy. */
-    int sides = (px > 0 || py > 0) &&
+    int sides = aspect_mode != HD2D_ASPECT_WIDE && (px > 0 || py > 0) &&
                 /* the deck look: only where the bars are over 20% of the width */
                 (!s->side_fill_wide_only || (ow - pw) * 5 > ow);
     if (s->effects || sides) {
@@ -1608,14 +1610,18 @@ static void post(const settings *s, int px, int py, int pw, int ph, int ow, int 
                       g.osd_h * scale);
         p_glUniform1f(U(pf, "uOsdAlpha"), g.t_osd ? osd_alpha : 0.0f);
     }
+    /* Console overlays keep exactly the centred 4:3 footprint. */
+    float ui_w = threeD && wide_active ? roundf((float)ph * 4.0f / 3.0f) : (float)pw;
+    float ui_x = (float)px + ((float)pw - ui_w) * 0.5f;
+    p_glUniform4f(U(pf, "uConsoleRect"), ui_x, (float)py, ui_w, (float)ph);
     ui_panels_bind(pf);   /* port: remastered menus */
     {   /* port: HD text, over the picture where its console pixels are */
         text_upload();
         int on = text_ov.rgba && g.t_text && !debug_view;
         p_glUniform1i(U(pf, "uText"), 15);
         bind_tex(15, on ? g.t_text : g.t_mat);
-        p_glUniform4f(U(pf, "uTextRect"), px + text_ov.x * pw / SCHED_WIDTH,
-                      py + text_ov.y * ph / SCHED_HEIGHT, text_ov.cw * pw / SCHED_WIDTH,
+        p_glUniform4f(U(pf, "uTextRect"), ui_x + text_ov.x * ui_w / SCHED_WIDTH,
+                      py + text_ov.y * ph / SCHED_HEIGHT, text_ov.cw * ui_w / SCHED_WIDTH,
                       text_ov.ch * ph / SCHED_HEIGHT);
         p_glUniform1i(U(pf, "uTextOn"), on);
     }
@@ -2484,7 +2490,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     int aw = ao_base > 0.0f ? rw / div : 0, ah = ao_base > 0.0f ? rh / div : 0;
     if (s3d_resize(rw, rh, pw, ph, aw, ah))
         return -1;
-    if (s3d_update(sc)) return -1;
+    if (!wide_active && s3d_update(sc)) return -1;
 
     /* The camera: looking at the middle of the console's view, tilted
        back from straight down, far enough off to show about its width. */
@@ -2492,7 +2498,12 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
        likes), centred on the console camera, including scripted pans (it wraps). */
     int world = sc->mode == CT_SCENE_WORLD;
     int battle = sc->mode == CT_SCENE_BATTLE;
-    float zoom = battle ? 1.0f : world ? g.s3.wzoom : s3d_integer_zoom(s3d_room_zoom(g.s3.zoom), rw);
+    /* Widen the horizontal frustum, never move the camera closer or change
+       the integer sprite density relative to the same-height 4:3 view. */
+    int ref_pw = wide_active ? (int)lroundf(ph * (4.0f / 3.0f)) : pw;
+    int ref_rw = wide_active && rs > 0.0f && rs < 0.995f ? (int)lroundf(ref_pw * rs) :
+                 wide_active ? ref_pw : rw;
+    float zoom = battle ? 1.0f : world ? g.s3.wzoom : s3d_integer_zoom(s3d_room_zoom(g.s3.zoom), ref_rw);
     float live_tilt, live_yaw;
     s3d_camera_offsets(sc, g.s3.dtilt, g.s3.dyaw, &live_tilt, &live_yaw);
     float tilt_deg = (world ? g.s3.wtilt : scene_tilt(sc)) + live_tilt;
@@ -2504,7 +2515,8 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     float fov_deg = battle ? 14.0f : !world && user_cards && g.s3.fov > 14.0f ? 14.0f : g.s3.fov;
     float tilt = tilt_deg * 3.14159265f / 180.0f, fovy = fov_deg * 3.14159265f / 180.0f;
     float aspect = (float)pw / (float)ph;   /* the picture's, at any render scale */
-    float dist = 128.0f / zoom / (tanf(fovy * 0.5f) * aspect);
+    float camera_aspect = (float)ref_pw / (float)ph;
+    float dist = 128.0f / zoom / (tanf(fovy * 0.5f) * camera_aspect);
     float at[3];
     s3d_camera_target(sc, at);
     /* The console's camera stops at the map's edges. This one sees
@@ -2522,6 +2534,8 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         float near_z = dist * sinf(tilt) - dist * cosf(tilt) * tanf(below > 0 ? below : 0);
         float far_z = dist * sinf(tilt) - dist * cosf(tilt) * tanf(above);
         float far_len = dist * cosf(tilt) / cosf(above);   /* eye to the far edge's floor */
+        /* Pan sideways at map edges to keep the expanded frustum inside
+           the same connected room, without changing distance or height. */
         float half_w = far_len * tanf(fovy * 0.5f) * aspect;
         if (z1 > z0) {
             float lo = (float)z0 - margin - far_z, hi = (float)z1 - near_z;
@@ -2803,6 +2817,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     p_glUniform1i(U(P3_UI, "uUiZ"), world ? -1 : ui_z);   /* the world map's BG3 is clouds */
     p_glUniform1i(U(P3_UI, "uEncode"), g.s3.scaled);
     p_glUniform1i(U(P3_UI, "uBox"), 2);
+    p_glUniform1f(U(P3_UI, "uUiScale"), wide_active ? (float)pw / (float)ref_pw : 1.0f);
     bind_tex(0, g.t_color);
     bind_tex(1, g.t_layer);
     bind_tex(2, g.s3.t_box);
@@ -2812,7 +2827,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
 
 /* Read one opaque BG pixel from the tilemap the scene module supplied.
    Field maps store two 8 px tiles per cell; world maps already use 8 px
-   cells. Both use the same fixed 256-tile row stride. */
+   cells. Field and world exports have different fixed row strides. */
 static int s3d_scene_pixel(const ct_scene *sc, int layer, int x, int y, uint8_t rgb[3])
 {
     if (!sc || layer < 0 || layer > 1 || !sc->vram || !sc->cgram || !sc->brightness ||
@@ -2832,7 +2847,8 @@ static int s3d_scene_pixel(const ct_scene *sc, int layer, int x, int y, uint8_t 
     if (L->bpp != 2 && L->bpp != 4)
         return 0;
     int tx = mx >> 3, ty = my >> 3, u = mx & 7, v = my & 7;
-    uint16_t e = L->tiles[(size_t)ty * CT_SCENE_STRIDE + tx];
+    int stride = sc->mode == CT_SCENE_WORLD ? CT_SCENE_WORLD_STRIDE : CT_SCENE_STRIDE;
+    uint16_t e = L->tiles[(size_t)ty * stride + tx];
     int row = e & 0x8000 ? 7 - v : v;
     int sh = e & 0x4000 ? u : 7 - u;
     uint32_t a = (L->chr_base + (e & 0x3FFu) * (L->bpp == 2 ? 8u : 16u)) & 0x7FFFu;
@@ -2924,10 +2940,9 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
         t0 = SDL_GetPerformanceCounter();
     }
     uint64_t tc = SDL_GetPerformanceCounter();
+    wide_active = 0;
     int px, py, pw, ph;
     picture_rect(ow, oh, &px, &py, &pw, &ph);
-    if (resize(ow, oh, pw, ph))
-        return;
     const settings *s = &presets[cur_preset];
     int battle = g.s3.scene && g.s3.scene->mode == CT_SCENE_BATTLE;
     settings battle_settings, flat_settings;
@@ -3045,6 +3060,34 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
     g.s3.amt = s->scene3d && want3 ? fminf(g.s3.amt + S3D_FADE_STEP, 1.0f) : 0.0f;
     float amt3 = g.s3.amt;
     int world2d = sc && sc->mode == CT_SCENE_WORLD;
+    if (aspect_mode == HD2D_ASPECT_WIDE && want3 && amt3 >= 1.0f &&
+        !debug_view && !(sc->flags & CT_SCENE_SCRIPTED) &&
+        (sc->mode == CT_SCENE_FIELD || sc->mode == CT_SCENE_WORLD) &&
+        ow * 3 > oh * 4 && !s3d_update(sc)) {
+        int x0, z0, x1, z1;
+        s3d_map_bounds(&x0, &z0, &x1, &z1);
+        float zoom = sc->mode == CT_SCENE_WORLD ? g.s3.wzoom : s3d_room_zoom(g.s3.zoom);
+        /* Small rooms retain their established composition. Geometry still
+           excludes disconnected rooms; never fill the margins with a copy. */
+        float extra_tilt, extra_yaw;
+        s3d_camera_offsets(sc, g.s3.dtilt, g.s3.dyaw, &extra_tilt, &extra_yaw);
+        float angle = fminf(80.0f, fmaxf(0.0f, scene_tilt(sc) + extra_tilt)) * 3.14159265f / 180.0f;
+        float lens = (user_cards && g.s3.fov > 14.0f ? 14.0f : g.s3.fov) * 3.14159265f / 360.0f;
+        float far_angle = fminf(1.45f, angle + lens);
+        float needed = 256.0f * (4.0f / 3.0f) / zoom * cosf(angle) / cosf(far_angle);
+        int room_ok = sc->mode == CT_SCENE_WORLD ||
+                      (x1 - x0 >= needed + 16.0f && z1 > z0 && fabsf(extra_yaw) < 0.01f);
+        if (room_ok) {
+            /* Grow horizontally at the OLD height, including on a narrower
+               window. A 16:10 window gets 16:10 coverage, not vertical crop. */
+            pw = (int)lroundf(ph * (16.0f / 9.0f));
+            if (pw > ow) pw = ow;
+            px = (ow - pw) / 2;
+            wide_active = 1;
+        }
+    }
+
+    if (resize(ow, oh, pw, ph)) return;
 
     if (amt3 < 1.0f)
         light_pass(s2, ui_z, scene_amt);
@@ -3073,6 +3116,11 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
         if (want3)
             s3d_box_mask(sc, bgrx, layers, ui_z);
         if (want3 && s3d_render(sc, s, pw, ph, ui_z, scene_amt)) {
+            if (wide_active) {
+                wide_active = 0;
+                picture_rect(ow, oh, &px, &py, &pw, &ph);
+                if (resize(ow, oh, pw, ph)) return;
+            }
             g.s3.amt = 0.0f;
             s3d_gate_step(&scene_gate, sc, 0, !offscreen);
             if (battle) battle_status = 2;

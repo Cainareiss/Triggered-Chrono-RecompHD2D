@@ -41,7 +41,7 @@
  * InputPlumber's Deck pad, each of its button changes, "hid_deck: ...").
  *
  * port additions (GPL-3.0-or-later):
- *   --hd2d [--preset off|subtle|hd2d|deck|hd2d3d|deck3d] [--aspect 4:3|pixel|stretch]
+ *   --hd2d [--preset off|subtle|hd2d|deck|hd2d3d|deck3d] [--aspect 4:3|pixel|stretch|wide]
  *          [--debug-view N] [--fullscreen] [--log-gpu]
  *          [--render-scale N] [--sharpen X] [--ao X]
  *       draw through the HD-2D renderer (frontend/hd2d) in an OpenGL 3.3
@@ -1053,7 +1053,7 @@ static int hd2d_key(SDL_Scancode sc)
         hd2d_set_aspect((hd2d_aspect() + 1) % HD2D_ASPECTS);
         settings_save();
         static const char *const msg[HD2D_ASPECTS] = {"Aspect: 4:3", "Aspect: pixel 8:7",
-                                                      "Aspect: stretch"};
+                                                      "Aspect: stretch", "Aspect: 16:9 real (3D)"};
         osd_show(msg[hd2d_aspect()]);
     } else {
         return 0;
@@ -1297,7 +1297,7 @@ static const char *movie_status_text(void *u, char *buf, size_t n)
 {
     (void)u; (void)buf; (void)n; return movie_status;
 }
-static const char *const aspect_labels[HD2D_ASPECTS] = {"4:3", "Pixel 8:7", "Stretch"};
+static const char *const aspect_labels[HD2D_ASPECTS] = {"4:3", "Pixel 8:7", "Stretch", "16:9 real (3D experimental)"};
 static const char *const dof_labels[3] = {"Off", "Low", "Full"},
                          *const dof_values[3] = {"off", "low", "full"};
 static int get_dof(void *u) { (void)u; return hd2d_dof(); }
@@ -1312,6 +1312,13 @@ static int get_shadows3d(void *u) { (void)u; return hd2d_3d_shadows(); }
 static void set_shadows3d(void *u, int v) { (void)u; hd2d_set_3d_shadows(v); }
 static int get_smooth(void *u) { (void)u; return hd2d_smooth(); }
 static void set_smooth(void *u, int v) { (void)u; hd2d_set_smooth(v); }
+static const char *wide_status_text(void *u, char *buf, size_t n)
+{
+    (void)u; (void)buf; (void)n;
+    return hd2d_aspect() != HD2D_ASPECT_WIDE ? "Desativado" :
+           hd2d_widescreen_active() ? "Ativo: cenário ampliado nas laterais" :
+           "4:3: aguardando mapa 3D compatível";
+}
 static int get_aspect(void *u) { (void)u; return hd2d_aspect(); }
 static void set_aspect(void *u, int v) { (void)u; hd2d_set_aspect(v); }
 static int get_cam_tilt(void *u)
@@ -1975,7 +1982,7 @@ static void set_audio_interp(void *u, int v) { (void)u; sched_set_audio_interp(v
 static const char *version_text(void *u, char *buf, size_t n)
 {
     (void)u;
-    snprintf(buf, n, "%s / UPDATE-r8", CT_VERSION);
+    snprintf(buf, n, "%s / UPDATE-r9", CT_VERSION);
     return buf;
 }
 static const char *license_text(void *u, char *buf, size_t n)
@@ -2065,8 +2072,11 @@ static void register_settings(void)
                                  .type = SETTING_ENUM, .options = aspect_labels,
                                  .count = HD2D_ASPECTS, .get = get_aspect, .set = set_aspect,
                                  .help = "The picture's shape: a 4:3 TV, the console's own pixels (8:7), "
-                                         "or the whole window, in both renderers (the original "
-                                         "one: with Integer scale off). (F3, L3)"});
+                                         "Stretch fills the window. 16:9 real expands compatible 3D maps "
+                                         "horizontally with centred 4:3 UI; other scenes keep 4:3. (F3, L3)"});
+    settings_register(&(setting){.label = "Widescreen real", .category = "Look",
+        .type = SETTING_INFO, .text = wide_status_text,
+        .help = "Experimental: amplia mapas 3D compatíveis. Batalhas, cenas especiais e mapas estreitos permanecem em 4:3. Sprites ainda dependem da área desenhada pelo jogo original."});
     settings_register(&(setting){.label = "3D camera", .category = "Look", .type = SETTING_INFO,
                                  .flags = SETTING_HEADING});
     settings_register(&(setting){.key = "cam_tilt", .label = "Camera tilt", .category = "Look",
@@ -3383,7 +3393,7 @@ static int open_window(const char *title, int scale, int fullscreen)
     }
     choose_pacing();
     {   /* port: the menu draws over this window (set up when first opened) */
-        menu_host mh = {win, hd2d_mode ? NULL : ren, gl_es, APP_NAME, CT_VERSION " / UPDATE-r8"};
+        menu_host mh = {win, hd2d_mode ? NULL : ren, gl_es, APP_NAME, CT_VERSION " / UPDATE-r9"};
         menu_init(&mh);
         menu_ready = 1;
         cursor_shown = !game_mode;
@@ -3434,7 +3444,7 @@ static void usage(FILE *out)
             "[--require-no-underrun] [--hd2d] [--no-hd2d]\n         "
             "[--preset off|subtle|hd2d|deck|hd2d3d|deck3d] [--render-scale 50-100|auto]\n         "
             "[--sharpen 0-1|auto] [--ao 0-1|auto]\n         "
-            "[--aspect 4:3|pixel|stretch] [--debug-view N] [--fullscreen]\n         "
+            "[--aspect 4:3|pixel|stretch|wide] [--debug-view N] [--fullscreen]\n         "
             "[--log-gpu] [--shot F:PATH]... [--shot-size WxH] [--module FILE]\n         "
             "[--rom FILE] [--touch] [--touch-hide SECS] [--touch-test FILE]\n         "
             "[--save FILE] [--no-save] [--dump-sram FILE]\n         "
@@ -3457,7 +3467,7 @@ static void usage(FILE *out)
           "  A / S             Y / X\n"
           "  F11               fullscreen on / off\n"
           "  F1                HD-2D look: original, subtle, HD-2D, Steam Deck, 3D\n"
-          "  F2                HD-2D debug view      F3  aspect: 4:3, pixel 8:7, stretch\n"
+          "  F2                HD-2D debug view      F3  aspect: 4:3, pixel 8:7, stretch, wide\n"
           "  F4                co-op on / off (two players: a second controller is pad 2)\n"
           "  F5                reload the asset packs (--pack)\n"
           "  F6 / F9           quick save / quick load   F8   screenshot\n"
@@ -3726,6 +3736,7 @@ int main(int argc, char **argv)
         } else if (!strcmp(argv[k], "--aspect") && k + 1 < argc) {
             const char *v = argv[++k];
             hd2d_set_aspect(!strcmp(v, "pixel") ? HD2D_ASPECT_PIXEL
+                            : !strcmp(v, "wide") ? HD2D_ASPECT_WIDE
                             : !strcmp(v, "stretch") ? HD2D_ASPECT_STRETCH
                                                     : HD2D_ASPECT_4_3);
         } else if (!strcmp(argv[k], "--debug-view") && k + 1 < argc) {
