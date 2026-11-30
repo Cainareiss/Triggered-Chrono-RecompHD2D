@@ -10,6 +10,7 @@
 
 #include "ppu.h"
 #include "snes_adapter.h"
+#include "battle_scene.h"
 
 static ct_module_scene_fn scene_fn;
 static ct_module_pose_fn pose_fn;
@@ -53,6 +54,8 @@ int ct_scene_capture(ct_scene *out)
         out->flags = 0;
         return -1;
     }
+    if (out->mode == CT_SCENE_BATTLE)
+        ct_battle_scene_capture(out, p);
     return 0;
 }
 

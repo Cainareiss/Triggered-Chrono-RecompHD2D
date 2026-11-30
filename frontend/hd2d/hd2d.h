@@ -99,6 +99,11 @@ void hd2d_warmup(int out_w, int out_h);
    it; the pointer must stay valid through that render. */
 void hd2d_set_scene(const ct_scene *scene);
 int hd2d_wants_scene(void);
+enum { HD2D_BATTLE_ORIGINAL, HD2D_BATTLE_HD, HD2D_BATTLE_3D };
+void hd2d_set_battle_mode(int mode);
+int hd2d_battle_mode(void);
+/* Last render: 0 outside combat, 1 original, 2 HD/fallback, 3 3D stage. */
+int hd2d_battle_status(void);
 
 /* Whether the current preset uses the behind G-buffer, so the caller can
    turn the PPU's (sched_set_behind) on only while it is needed. */

@@ -27,6 +27,10 @@
    folder, searched first. Call first in main. */
 void ps5_init(const char *argv0);
 
+/* The folder containing the running title's eboot.bin, or /app0 when the
+   title launcher does not provide an absolute argv[0]. */
+const char *ps5_program_dir(void);
+
 /* Fill in what the command line didn't give: the ROM (rom.sfc, else the
    first *.sfc / *.smc in a folder above) and, when want_module is set, the
    game module (ct_game.so beside it). Returns 0, or 1 when there is no ROM

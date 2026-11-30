@@ -6,6 +6,7 @@
  * navigation is ours (a cursor over the rows, held directions repeating),
  * ImGui only lays out and draws, and takes the mouse. */
 #include "menu.h"
+#include "menu_ptbr.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -513,7 +514,7 @@ void draw_row(ImDrawList *dl, int r, int index, bool sel, ImVec2 p, float w, flo
     float pad = px * 0.8f;
     if (s->type == SETTING_INFO && (s->flags & SETTING_HEADING)) {
         float fs = px * 0.72f;
-        text_at(dl, fs, ImVec2(p.x + pad, p.y + rh - fs * 1.45f), C_ACCENT, s->label);
+        text_at(dl, fs, ImVec2(p.x + pad, p.y + rh - fs * 1.45f), C_ACCENT, menu_ptbr(s->label));
         dl->AddLine(ImVec2(p.x + pad, p.y + rh - 2), ImVec2(p.x + w - pad, p.y + rh - 2), C_LINE,
                     1.0f);
         return;
@@ -525,9 +526,10 @@ void draw_row(ImDrawList *dl, int r, int index, bool sel, ImVec2 p, float w, flo
     ImU32 label_col = !on ? C_FAINT : sel ? C_TEXT : IM_COL32(214, 218, 228, 255);
     ImU32 value_col = !on ? C_FAINT : sel ? C_ACCENT : C_DIM;
     float ty = p.y + (rh - px) * 0.5f;
-    text_at(dl, px, ImVec2(p.x + pad, ty), label_col, s->label);
+    const char *label = menu_ptbr(s->label);
+    text_at(dl, px, ImVec2(p.x + pad, ty), label_col, label);
     /* free text on the right (info, actions) stops short of the label */
-    float text_room = w - 2.0f * pad - text_size(px, s->label).x - px;
+    float text_room = w - 2.0f * pad - text_size(px, label).x - px;
 
     /* The value column: the right 42%. */
     float vx0 = p.x + w * 0.58f, vx1 = p.x + w - pad, vc = 0.5f * (vx0 + vx1);
@@ -554,14 +556,14 @@ void draw_row(ImDrawList *dl, int r, int index, bool sel, ImVec2 p, float w, flo
         float kr = ph * 0.38f;
         ImVec2 kc(v ? b.x - ph * 0.5f : a.x + ph * 0.5f, a.y + ph * 0.5f);
         dl->AddCircleFilled(kc, kr, on ? IM_COL32(250, 250, 252, 255) : C_DIM);
-        const char *t = v ? "On" : "Off";
+        const char *t = menu_ptbr(v ? "On" : "Off");
         ImVec2 ts = text_size(px, t);
         text_at(dl, px, ImVec2(a.x - px * 0.6f - ts.x, ty), value_col, t);
         break;
     }
     case SETTING_ENUM:
     case SETTING_INT: {
-        const char *t = settings_value_text(s, buf, sizeof buf);
+        const char *t = menu_ptbr(settings_value_text(s, buf, sizeof buf));
         ImVec2 ts = text_size(px, t);
         float ar = px * 0.28f;
         int v = settings_get_value(s);
@@ -589,8 +591,8 @@ void draw_row(ImDrawList *dl, int r, int index, bool sel, ImVec2 p, float w, flo
     case SETTING_ACTION: {
         char el[200];
         float ar = px * 0.28f;
-        const char *t = elide_left(M.confirm == index ? "Press again to confirm"
-                                   : s->text ? s->text(s->user, buf, sizeof buf) : "",
+        const char *t = elide_left(menu_ptbr(M.confirm == index ? "Press again to confirm"
+                                   : s->text ? s->text(s->user, buf, sizeof buf) : ""),
                                    px, text_room - ar * 3.0f, el, sizeof el);
         ImVec2 ts = text_size(px, t);
         triangle(dl, ImVec2(vx1 - ar, p.y + rh * 0.5f), ar, 1, on ? (sel ? C_ACCENT : C_DIM) : C_FAINT);
@@ -600,7 +602,8 @@ void draw_row(ImDrawList *dl, int r, int index, bool sel, ImVec2 p, float w, flo
     }
     case SETTING_KEY: {
         bool cap = M.capture == index;
-        const char *t = cap ? "Press a key..." : settings_value_text(s, buf, sizeof buf);
+        const char *t = cap ? menu_ptbr("Press a key...")
+                            : menu_ptbr(settings_value_text(s, buf, sizeof buf));
         float fs = px * 0.86f;
         ImVec2 ts = text_size(fs, t);
         float bw = ts.x + px * 1.0f, bh = px * 1.35f;
@@ -614,7 +617,7 @@ void draw_row(ImDrawList *dl, int r, int index, bool sel, ImVec2 p, float w, flo
     case SETTING_INFO: {
         char el[200];
         float fs = px * 0.9f;
-        const char *t = elide_left(settings_value_text(s, buf, sizeof buf), fs, text_room, el,
+        const char *t = elide_left(menu_ptbr(settings_value_text(s, buf, sizeof buf)), fs, text_room, el,
                                    sizeof el);
         ImVec2 ts = text_size(fs, t);
         text_at(dl, fs, ImVec2(vx1 - ts.x, p.y + (rh - fs) * 0.5f), C_DIM, t);
@@ -663,9 +666,9 @@ void build_ui(float W, float H)
     float tsz = px * 1.25f;
     text_at(dl, tsz, ImVec2(x0, y), C_ACCENT, M.host.app ? M.host.app : "");
     float tw = text_size(tsz, M.host.app ? M.host.app : "").x;
-    text_at(dl, tsz, ImVec2(x0 + tw + px * 0.5f, y), C_TEXT, "Settings");
+        text_at(dl, tsz, ImVec2(x0 + tw + px * 0.5f, y), C_TEXT, menu_ptbr("Settings"));
     {
-        const char *t = "Paused";
+        const char *t = menu_ptbr("Paused");
         ImVec2 ts = text_size(px * 0.8f, t);
         text_at(dl, px * 0.8f, ImVec2(x1 - ts.x, y + (tsz - px * 0.8f) * 0.6f), C_DIM, t);
     }
@@ -683,7 +686,7 @@ void build_ui(float W, float H)
         float tx0 = x0 + lw + gap * 0.6f, tx1 = rx - gap * 0.6f;
         float total = 0, cur0 = 0, cur1 = 0;
         for (int k = 0; k < nt; k++) {
-            float tw2 = text_size(fs, tabs[k]).x;
+            float tw2 = text_size(fs, menu_ptbr(tabs[k])).x;
             if (k == M.tab)
                 cur0 = total, cur1 = total + tw2;
             total += tw2 + (k + 1 < nt ? gap : 0);
@@ -698,10 +701,11 @@ void build_ui(float W, float H)
         dl->PushClipRect(ImVec2(tx0, y - px), ImVec2(tx1, y + gh + px), true);
         float tx = tx0 - shift;
         for (int k = 0; k < nt; k++) {
-            float tw2 = text_size(fs, tabs[k]).x;
+            const char *tab = menu_ptbr(tabs[k]);
+            float tw2 = text_size(fs, tab).x;
             bool cur = k == M.tab;
             float ty = y + (gh - fs) * 0.5f;
-            text_at(dl, fs, ImVec2(tx, ty), cur ? C_TEXT : C_DIM, tabs[k]);
+            text_at(dl, fs, ImVec2(tx, ty), cur ? C_TEXT : C_DIM, tab);
             if (cur)
                 dl->AddRectFilled(ImVec2(tx, ty + fs * 1.18f), ImVec2(tx + tw2, ty + fs * 1.18f + px * 0.12f),
                                   C_ACCENT, px * 0.06f);
@@ -772,7 +776,7 @@ void build_ui(float W, float H)
         draw_row(dl, k, idx[k], k == sel, ImVec2(x0 - px * 0.3f, ry), lx1 - x0 + px * 0.6f, h, px);
     }
     if (!n)
-        text_at(dl, px, ImVec2(x0, list_y0 + px), C_DIM, "Nothing here yet.");
+        text_at(dl, px, ImVec2(x0, list_y0 + px), C_DIM, menu_ptbr("Nothing here yet."));
     dl->PopClipRect();
     if (acc > view) {   /* a scroll bar */
         float bx = lx1 + px * 0.45f, frac = view / acc;
@@ -810,7 +814,7 @@ void build_ui(float W, float H)
             ImVec2 ia(a.x + (cw - iw) * 0.5f, a.y + (ch - ih) * 0.5f);
             dl->AddImage(M.preview->GetTexRef(), ia, ImVec2(ia.x + iw, ia.y + ih));
         } else {
-            const char *t = "No picture";
+            const char *t = menu_ptbr("No picture");
             ImVec2 ts = text_size(px * 0.8f, t);
             text_at(dl, px * 0.8f, ImVec2(a.x + (cw - ts.x) * 0.5f, a.y + (ch - ts.y) * 0.5f), C_FAINT,
                     t);
@@ -819,11 +823,11 @@ void build_ui(float W, float H)
     }
     if (cur) {
         char help[512];
-        snprintf(help, sizeof help, "%s%s%s", cur->help ? cur->help : "",
+        snprintf(help, sizeof help, "%s%s%s", menu_ptbr(cur->help),
                  cur->help && (cur->flags & SETTING_RESTART) ? " " : "",
-                 cur->flags & SETTING_RESTART ? "(Takes effect on the next start.)" : "");
+                 cur->flags & SETTING_RESTART ? menu_ptbr("(Takes effect on the next start.)") : "");
         if (M.capture >= 0)
-            snprintf(help, sizeof help, "Press the key to use. Escape: cancel. Backspace: no key.");
+            snprintf(help, sizeof help, "%s", menu_ptbr("Press the key to use. Escape: cancel. Backspace: no key."));
 #ifdef CT_PS5
         strip_key_hints(help);   /* port: the console's buttons only */
 #endif
@@ -845,12 +849,13 @@ void build_ui(float W, float H)
                                                                                 : NULL;
     bool adjust = usable && cur->type == SETTING_INT;
     fx = prompt(dl, fx, fy, px * 0.85f, kb ? "key:Arrows" : "dpad", NULL,
-                adjust ? "Move, adjust" : "Move");
+                menu_ptbr(adjust ? "Move, adjust" : "Move"));
     if (what)
-        fx = prompt(dl, fx, fy, px * 0.85f, kb ? "key:Return" : "a", NULL, what);
+        fx = prompt(dl, fx, fy, px * 0.85f, kb ? "key:Return" : "a", NULL, menu_ptbr(what));
     fx = prompt(dl, fx, fy, px * 0.85f, kb ? "key:Escape" : "b", NULL,
-                M.capture >= 0 || M.confirm >= 0 ? "Cancel" : "Resume");
-    fx = prompt(dl, fx, fy, px * 0.85f, kb ? "key:Q" : "l1", kb ? "key:W" : "r1", "Tabs");
+                menu_ptbr(M.capture >= 0 || M.confirm >= 0 ? "Cancel" : "Resume"));
+    fx = prompt(dl, fx, fy, px * 0.85f, kb ? "key:Q" : "l1", kb ? "key:W" : "r1",
+                menu_ptbr("Tabs"));
     (void)fx;
     ImGui::End();
 }

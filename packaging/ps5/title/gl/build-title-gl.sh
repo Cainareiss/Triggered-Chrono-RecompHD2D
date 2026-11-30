@@ -43,8 +43,8 @@ args=(-DCMAKE_BUILD_TYPE=Release -DCMAKE_VERBOSE_MAKEFILE=OFF -DCT_PS5_TITLE=ON
 "$sdk/bin/prospero-cmake" -S "$src" -B "$objs" "${args[@]}"
 libs=(ct_input ct_hd2d ct_packs ct_hdtext ct_menu ct_imgui ct_sched ct_interp ct_runtime
       ct_snes_vendor ct_tables_empty)
-cmake --build "$objs" -j "$(nproc)" --target "${libs[@]}"
-cmake --build "$objs" -j "$(nproc)" --target ct_sdl_engine   # checked frontend objects
+cmake --build "$objs" -j "${CT_BUILD_JOBS:-4}" --target "${libs[@]}"
+cmake --build "$objs" -j "${CT_BUILD_JOBS:-4}" --target ct_sdl_engine   # checked frontend objects
 
 # The app folder: the kit, with ps5-opengl's native-app link layout.
 rm -rf "$app"
@@ -66,6 +66,8 @@ cp "$GL_PREFIX/lib/libSceAgc.so" "$GL_PREFIX/lib/libSceAgcDriver.so" "$asdk/targ
 rm -f "$app/sce_sys/pic0.dds" "$app/sce_sys/pic1.dds" "$app/sce_sys/snd0.at9" \
     "$app/sce_sys/background-source.png" "$app/sce_sys/launch-background-source.png"
 cp "$src/packaging/ps5/icon0-hd2d.png" "$app/sce_sys/icon0.png"
+# Generate both launcher backgrounds from the tracked artwork.
+python3 "$src/packaging/ps5/make_background.py" "$app/sce_sys"
 mkdir -p "$app/src" "$app/vendor/lib"
 cp "$here/title.c" "$app/src/title.c"
 cp "$GL_SRC/native-app/runtime_shims.c" "$app/src/runtime_shims.c"
@@ -103,6 +105,14 @@ rm -f "$app/vendor/ct_all.tmp.o"
 cd "$app"
 make USE_CCACHE=0 init TITLE_ID="$TITLE_ID" APP_NAME="CT5 HD-2D"
 python3 "$GL_SRC/tools/native-display-metadata.py" sce_sys/param.json --fps 120
+python3 - <<'PYVERSION'
+import json
+from pathlib import Path
+p = Path("sce_sys/param.json")
+s = json.loads(p.read_text())
+s["contentVersion"] = "01.000.007"
+p.write_text(json.dumps(s, indent=2) + "\n")
+PYVERSION
 printf '#define CT_IMPORTS(X)\n' > src/imports.gen.h
 for pass in 1 2 3 4; do
     make USE_CCACHE=0 APP_STATIC_ARCHIVES=vendor/libct_group.a app

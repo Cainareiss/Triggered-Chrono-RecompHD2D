@@ -200,6 +200,17 @@ int savestate_write_file(const char *path, const char **why)
     return 0;
 }
 
+int savestate_peek_file(const char *path, long *frame)
+{
+    uint8_t head[HEAD_LEN];
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return -1;
+    size_t n = fread(head, 1, sizeof head, f);
+    fclose(f);
+    return savestate_peek(head, n, frame) ? -2 : 0;
+}
+
 int savestate_read_file(const char *path, const char **why)
 {
     FILE *f = fopen(path, "rb");

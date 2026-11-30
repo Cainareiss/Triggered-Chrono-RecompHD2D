@@ -97,7 +97,7 @@ target_include_directories(ct_snes_vendor PUBLIC third_party/snes third_party)
 # Not our code; don't hold it to our warning flags.
 
 # ---- runtime ----
-add_library(ct_runtime STATIC runtime/cpu.c runtime/bus.c
+add_library(ct_runtime STATIC runtime/cpu.c runtime/bus.c runtime/battle_scene.c
     runtime/snes_adapter.c runtime/png.c runtime/wav.c runtime/hwlog.c
     runtime/cycles.c runtime/replay.c runtime/resample.c
     runtime/spc700_host.cpp
@@ -444,6 +444,17 @@ function(ct_engine_test name src)
     add_dependencies(${name} ct_test_rom)
 endfunction()
 
+ct_engine_test(test_savestate_file test/test_savestate_file.c)
+if(UNIX AND NOT APPLE AND NOT CT_PS5)
+    target_compile_definitions(test_savestate_file PRIVATE CT_TEST_NO_ACCESS)
+    target_link_options(test_savestate_file PRIVATE -Wl,--wrap=access)
+endif()
+add_test(NAME savestate_file COMMAND test_savestate_file)
+add_executable(test_rumble_interp game/ct/test/test_rumble_interp.c game/ct/rumble.c)
+target_include_directories(test_rumble_interp PRIVATE runtime)
+target_compile_options(test_rumble_interp PRIVATE ${CT_WARN} -UNDEBUG)
+add_test(NAME rumble_interp COMMAND test_rumble_interp)
+
 ct_engine_test(test_runtime test/test_runtime.c)
 add_test(NAME runtime COMMAND test_runtime)
 foreach(f open_bus rom_write unhooked entry)
@@ -489,7 +500,7 @@ add_test(NAME ctest_cache_report COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DI
 # TAS movie converter on synthetic .bk2/.lsmv movies.
 add_test(NAME tas_convert COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/test_tas_convert.py)
 add_executable(test_packs test/test_packs.c)   # port: asset packs
-target_link_libraries(test_packs ct_packs)
+target_link_libraries(test_packs ct_packs ct_runtime)
 target_compile_options(test_packs PRIVATE ${CT_WARN} -Wno-format-truncation)
 add_test(NAME packs COMMAND test_packs ${CMAKE_SOURCE_DIR} ${CMAKE_BINARY_DIR})
 # port: the installed data dir can build a module (every header the game's C
@@ -502,6 +513,14 @@ add_executable(test_music test/test_music.c)
 target_link_libraries(test_music ct_packs ct_runtime)
 target_compile_options(test_music PRIVATE ${CT_WARN})
 add_test(NAME music COMMAND test_music ${CMAKE_BINARY_DIR}/test_music_tmp)
+if(UNIX AND NOT APPLE AND NOT CT_PS5)
+    add_executable(test_music_no_dirent test/test_music.c)
+    target_link_libraries(test_music_no_dirent ct_packs ct_runtime)
+    target_compile_definitions(test_music_no_dirent PRIVATE CT_TEST_NO_DIRENT)
+    target_compile_options(test_music_no_dirent PRIVATE ${CT_WARN})
+    target_link_options(test_music_no_dirent PRIVATE -Wl,--wrap=opendir)
+    add_test(NAME music_no_dirent COMMAND test_music_no_dirent ${CMAKE_BINARY_DIR}/test_music_no_dirent_tmp)
+endif()
 add_test(NAME import_msu1 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/game/ct/test/test_import_msu1.py)
 add_executable(test_world_camera game/ct/test/test_world_camera.c game/ct/world_scene.c)
 target_include_directories(test_world_camera PRIVATE runtime)
@@ -543,6 +562,12 @@ if(SDL2_FOUND)
     add_test(NAME handheld COMMAND test_handheld)
     # port: the Deck-format hidraw reader (frontend/hid_deck.h): reports
     # made from the documented layout, through a fake sysfs and a FIFO
+    add_executable(test_hd2d_upload test/test_hd2d_upload.c)
+    target_include_directories(test_hd2d_upload PRIVATE frontend/hd2d)
+    target_link_libraries(test_hd2d_upload ct_hd2d ct_runtime)
+    target_compile_options(test_hd2d_upload PRIVATE -UNDEBUG)
+    add_test(NAME hd2d_upload COMMAND test_hd2d_upload)
+    set_tests_properties(hd2d_upload PROPERTIES SKIP_RETURN_CODE 77)
     add_executable(test_hid_deck test/test_hid_deck.c)
     target_link_libraries(test_hid_deck ct_input ct_runtime)   # port: ct_runtime: rumble.h
     target_compile_options(test_hid_deck PRIVATE ${CT_WARN})
@@ -567,6 +592,10 @@ if(SDL2_FOUND)
     add_test(NAME settings COMMAND test_settings)
     # The 3D diorama's geometry from a scene (frontend/hd2d/scene3d.h)
     add_executable(test_scene3d test/test_scene3d.c)
+    add_executable(test_battle_scene test/test_battle_scene.c)
+    target_link_libraries(test_battle_scene ct_hd2d ct_runtime)
+    target_compile_options(test_battle_scene PRIVATE ${CT_WARN} -UNDEBUG)
+    add_test(NAME battle_scene COMMAND test_battle_scene)
     target_link_libraries(test_scene3d ct_hd2d)
     target_compile_options(test_scene3d PRIVATE ${CT_WARN})
     add_test(NAME scene3d COMMAND test_scene3d)
@@ -640,3 +669,7 @@ endif()
 get_property(ct_engine_tests DIRECTORY PROPERTY TESTS)
 set_tests_properties(${ct_engine_tests} PROPERTIES ENVIRONMENT
     "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;XDG_DATA_HOME=${CT_TEST_XDG}/data;XDG_CONFIG_HOME=${CT_TEST_XDG}/config")
+
+if(TARGET test_hd2d_upload)
+    set_tests_properties(hd2d_upload PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy")
+endif()

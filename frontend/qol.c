@@ -589,7 +589,7 @@ void qol_slot_next(void)
     slot = slot % 4 + 1;
     char msg[48], p[4200];
     slot_path(p, sizeof p, slot, "state");
-    snprintf(msg, sizeof msg, "Slot %d%s", slot, access(p, F_OK) ? " (empty)" : "");
+    snprintf(msg, sizeof msg, "Slot %d%s", slot, savestate_peek_file(p, NULL) ? " (empty)" : "");
     qol_osd(msg);
 }
 
@@ -634,14 +634,9 @@ static int do_load(int s)
     char path[4200], label[32], msg[64];
     slot_label(label, sizeof label, s);
     slot_path(path, sizeof path, s, "state");
-    if (access(path, F_OK)) {
-        snprintf(msg, sizeof msg, "%s: empty", label);
-        qol_osd(msg);
-        return -1;
-    }
     const char *why = NULL;
     if (savestate_read_file(path, &why)) {
-        snprintf(msg, sizeof msg, "%s: cannot load (see the log)", label);
+        snprintf(msg, sizeof msg, "%s: falha ao carregar (veja o log)", label);
         qol_osd(msg);
         fprintf(stderr, "ct_sdl: %s: %s\n", path, why ? why : "?");
         return -1;
@@ -894,7 +889,7 @@ void qol_init(const qol_host *h, const char *game_id, int gm, int hd, int states
     } else if (states_on && set.resume == ON && !no_resume_opt && !scripted && !recording) {
         char p[4200];
         slot_path(p, sizeof p, SLOT_AUTO, "state");
-        if (!access(p, F_OK))
+        if (!savestate_peek_file(p, NULL))
             pause_set(P_PROMPT);   /* "Resume?" until answered */
     }
     if (states_on && set.resume == ON)
@@ -1333,7 +1328,7 @@ static int slot_exists(int s)
 {
     char p[4200];
     slot_path(p, sizeof p, s, "state");
-    return !access(p, F_OK);
+    return !savestate_peek_file(p, NULL);
 }
 
 static int q_can_load(void *u) { return states_on && !recording && slot_exists((int)(intptr_t)u); }
@@ -1341,16 +1336,19 @@ static int q_can_load(void *u) { return states_on && !recording && slot_exists((
 static const char *q_slot_text(void *u, char *buf, size_t n)
 {
     char p[4200];
-    struct stat st;
+    long frame;
     slot_path(p, sizeof p, (int)(intptr_t)u, "state");
     if (!states_on)
         snprintf(buf, n, "Off (--no-save)");
     else if (want_save == (int)(intptr_t)u)   /* not possible at this frame: soon after */
         snprintf(buf, n, "Saved as the game goes on");
-    else if (stat(p, &st))
-        snprintf(buf, n, "Empty");
-    else
-        strftime(buf, n, "%b %d, %H:%M", localtime(&st.st_mtime));
+    else {
+        int result = savestate_peek_file(p, &frame);
+        if (result)
+            snprintf(buf, n, "%s", result == -2 ? "Arquivo incompleto ou invalido" : "Vazio ou sem acesso");
+        else
+            snprintf(buf, n, "Quadro %ld", frame);
+    }
     return buf;
 }
 

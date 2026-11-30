@@ -68,12 +68,35 @@ title is **PPSA28361**; build instructions are in [PS5.md](PS5.md). The publishe
 CT5 1.0 binary predates these changes and does **not** acquire PCM support merely
 by copying a pack. A newly compiled executable from this branch is required.
 
-Run the importer on a computer, then copy the entire generated pack directory
-(including `pack.toml` and the `.pcm` files) to
-`/data/ct-recomp/packs/NAME/`. Enable it in the native title's **Packs** menu.
-If directory enumeration fails, put the folder name `NAME` on its own line in
-`/data/ct-recomp/packs/packs.txt`, as supported by the existing PS5 port.
-No Python, ROM patch, `.msu` file or on-console converter is required.
+For a pack with a manifest, copy its `pack.toml` and all `.pcm` tracks into
+the `MSU` folder beside the game's `eboot.bin`:
+
+```
+PPSA28361/
+  eboot.bin
+  MSU/
+    pack.toml
+    chrono_msu1-1.pcm
+    chrono_msu1-2.pcm
+    ...
+```
+
+The native PS5 build detects `MSU/` at startup. If it contains
+`chrono_msu-N.pcm` or `chrono_msu1-N.pcm` files, the game maps tracks 1-83 automatically; a
+`pack.toml` is optional. There is no need to enable it in **Packs**. You can
+extract the ZIP on the PS5 with a homebrew file manager that supports ZIP
+archives. If the installed title folder is writable, use `PPSA28361/MSU/`;
+for a mounted read-only image, use `/data/ct-recomp/MSU/` or
+`/mnt/usb0/ct-recomp/MSU/`. No PC-side converter, ROM patch or `.msu` file is
+required. The writable `/data/ct-recomp/MSU/` folder is created by the game
+on its first launch if it does not already exist.
+
+The `ChronoTrigger_MSU1.zip` patch archive previously provided is not a
+ready-to-play music pack. It contains IPS patches and Windows conversion
+tools, but no PCM tracks or source FLAC album. The separate near-1-GB archive
+was not attached here, so its filenames and contents have not been inspected.
+The screenshot supplied later confirms `chrono_msu-N.pcm` names, also supported.
+The actual PCM headers and contents have not been provided for validation.
 
 PCM streaming uses the title's existing `fseek`/`ftell` imports, with a compile-time
 check for 64-bit offsets. This avoids introducing additional libc imports just
@@ -90,3 +113,31 @@ After producing a runnable build, validate:
 
 Real Chrono Trigger recordings, event timing, and PS5 performance remain to be
 verified with the user's ROM, pack and device.
+
+## MSU-CAM-r5 update (2026-11-28)
+
+The PS5 loader scans all roots, in order: `/data/ct-recomp/MSU`, the program's
+`MSU`, `/app0/MSU`, `/mnt/usb0/ct-recomp/MSU`, `/mnt/usb1/ct-recomp/MSU`.
+Duplicate paths are removed; earlier roots win duplicate song IDs, while later
+roots fill gaps. Empty folders and empty/art-only manifests no longer hide PCM
+files. Common `chrono_msu-N.pcm` and `chrono_msu1-N.pcm` names are opened directly
+as well as through directory enumeration; other PREFIX-N names use enumeration.
+This is a fallback for native enumeration failures, not a confirmed diagnosis
+of the user's device. Files must be extracted, directly inside MSU.
+
+The Audio menu shows loaded/rejected counts and the first automatically loaded
+PCM directory. Decoder failure details go to `ct-recomp.log`. Rescanning stops
+current replacement audio; it resumes at the next game song event. Without an
+available replacement, original console music remains enabled.
+
+The Look menu now has **Ativar diorama 3D**. It saves the HD-2D renderer and the
+3D preset, enabling camera controls immediately if GL is already active, or
+after restarting from the original renderer. The renderer status distinguishes
+plain/HD-2D/3D, a pending restart and OpenGL initialization failure. The scene
+safety fallback to 2D remains active. A failure on the actual PS5 still needs
+its `ct-recomp.log`; this package does not claim hardware validation.
+
+Regression tests include discovery with opendir forcibly failing, the exact
+screenshot filenames, generic prefixes/uppercase extension, empty earlier root,
+art-only manifest, root priority, malformed PCM diagnostics, looping, one-shots,
+and clearing diagnostics on unload/reload.

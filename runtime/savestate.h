@@ -73,6 +73,8 @@ int savestate_peek(const uint8_t *blob, size_t len, long *frame);
 /* Files: write atomically (PATH.tmp, fsync, rename) / read and load. */
 int savestate_write_file(const char *path, const char **why);
 int savestate_read_file(const char *path, const char **why);
+/* Read header/frame through the loading API: 0 valid, -1 unreadable, -2 invalid. */
+int savestate_peek_file(const char *path, long *frame);
 
 /* The loaded ROM's SHA-1, 40 hex digits (computed once). */
 const char *savestate_rom_sha1(void);

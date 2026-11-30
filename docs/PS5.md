@@ -149,7 +149,7 @@ ct-recomp/
 
 1. Copy the whole `ct-recomp` folder to `/data/homebrew/` over FTP (e.g. ftpsrv, port 2121),
    or to a USB drive's `homebrew/` folder (exFAT or FAT32).
-2. Put your ROM in that folder as `rom.sfc`.
+2. Put your ROM in that folder as `rom.sfc` or `rom.smc`.
 3. Run the exploit for your firmware. Then start the websrv payload and open the Homebrew
    Launcher (or `http://PS5_IP:8080`). **CT Recomp** appears as a tile: pick it, then pick
    the ROM.

@@ -45,3 +45,6 @@ android/.gradle/
 android/local.properties
 android/.idea/
 android/**/.cxx/
+
+# Generated PS5 launcher textures (make_background.py)
+packaging/ps5/pic?.dds

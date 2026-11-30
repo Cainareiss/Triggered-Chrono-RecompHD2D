@@ -10,6 +10,8 @@
  * Each extra FILE (made by test_music_codecs.py with ffmpeg, a 440 Hz
  * tone, in DIR/testpack/, named relative to it) is played through its
  * decoder and checked the same way. */
+#include <dirent.h>
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -162,6 +164,63 @@ static void test_msu(const char *dir)
     }
 }
 
+#ifdef CT_TEST_NO_DIRENT
+/* Simulate a native runtime whose directory enumeration fails while direct
+   file reads still work. The real loader must find the screenshot's names. */
+DIR *__wrap_opendir(const char *path)
+{
+    (void)path;
+    errno = EIO;
+    return NULL;
+}
+#endif
+
+static void test_msu_discovery(const char *root)
+{
+    char first[4096], second[4096], path[4200];
+    snprintf(first, sizeof first, "%s/empty-msu", root);
+    snprintf(second, sizeof second, "%s/MSU", root);
+    mkdir(first, 0755); mkdir(second, 0755);
+    snprintf(path, sizeof path, "%s/pack.toml", first);
+    FILE *f = fopen(path, "w"); CHECK(f != NULL, "empty manifest");
+    if (f) { fputs("[pack]\nversion = 1\n", f); fclose(f); }
+    snprintf(path, sizeof path, "%s/pack.toml", second);
+    f = fopen(path, "w"); CHECK(f != NULL, "art-only manifest");
+    if (f) { fputs("[pack]\nversion = 1\n", f); fclose(f); }
+    snprintf(path, sizeof path, "%s/chrono_msu-1.pcm", second); write_msu(path, 11025, 0);
+    snprintf(path, sizeof path, "%s/chrono_msu1-2.pcm", second); write_msu(path, 0, 0);
+    snprintf(path, sizeof path, "%s/chrono_msu-3.pcm", second); write_msu(path, 0, 1);
+    snprintf(path, sizeof path, "%s/custom-4.PCM", second); write_msu(path, 0, 0);
+    snprintf(path, sizeof path, "%s/chrono_msu-15.pcm", second); write_msu(path, 11025, 0);
+    snprintf(path, sizeof path, "%s/custom-84.pcm", second); write_msu(path, 0, 0);
+    const char *dirs[] = {first, second};
+    int loaded = music_load(dirs, 2);
+#ifdef CT_TEST_NO_DIRENT
+    CHECK(loaded == 3, "direct lookup works without directory listing: %d", loaded);
+#else
+    CHECK(loaded == 4 && music_file(4), "generic prefix and uppercase extension: %d", loaded);
+#endif
+    CHECK(music_file(1) && strstr(music_file(1), "chrono_msu-1.pcm"),
+          "empty earlier folder and manifest do not hide screenshot filenames");
+    CHECK(music_file(2) && !music_file(3) && !music_file(84), "valid fallback only, track range respected");
+    CHECK(music_scan_status()->rejected == 1, "invalid PCM reported once");
+    CHECK(!strcmp(music_scan_status()->directory, second), "actual music location reported");
+    ct_music_event e = ev(CT_MUSIC_PLAY, 1, 0, 0); music_event(&e, 1);
+    render(RATE * 2);
+    CHECK(fabs(freq(buf, RATE, RATE * 2) - 440) < 5, "automatic mapping plays and loops");
+    music_stop();
+    e = ev(CT_MUSIC_PLAY, 15, 0, 0); music_event(&e, 2); render(RATE);
+    CHECK(rms(buf, 2400, 9600) > 5000 && rms(buf, 30000, RATE) == 0, "automatic fanfare remains one-shot");
+    /* Earlier roots win duplicate songs while later roots fill the gaps. */
+    snprintf(path, sizeof path, "%s/chrono_msu-1.pcm", first); write_msu(path, 0, 0);
+    music_load(dirs, 2);
+    CHECK(music_file(1) && strstr(music_file(1), "empty-msu"), "earlier root wins duplicate song");
+    remove(path);
+    music_load(NULL, 0);
+    CHECK(!music_count() && !music_scan_status()->found && !music_scan_status()->error[0],
+          "disable/reload clears mappings and stale diagnostics");
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) {
@@ -291,6 +350,7 @@ int main(int argc, char **argv)
     }
 
     test_msu(dir);
+    test_msu_discovery(argv[1]);
     music_unload();
     CHECK(!music_replacing() && music_count() == 0, "unloaded");
     return th_report("music");

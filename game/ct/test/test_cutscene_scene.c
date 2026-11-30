@@ -58,6 +58,11 @@ int main(void)
                (CT_SCENE_SCRIPTED | CT_SCENE_EXACT_2D));
     }
 
+    static const uint8_t battle[] = {0x5C, 0x7C, 0xE7, 0xD1};
+    nmi(battle);
+    assert(ct_game_scene(&s) == 0);
+    assert(s.mode == CT_SCENE_BATTLE && s.flags == 0);
+
     nmi(ui);
     s.flags = 0xFF;
     assert(ct_game_scene(&s) == 0);

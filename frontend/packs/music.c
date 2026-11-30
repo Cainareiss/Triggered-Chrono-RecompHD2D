@@ -7,6 +7,8 @@
 #endif
 #include "music.h"
 
+#include <dirent.h>
+#include <errno.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,7 +23,7 @@
 #include "dr_flac.h"
 #include "dr_wav.h"
 
-#define MAX_DIRS 16
+#define MAX_DIRS 21
 #define FRAME_HZ 60.0988   /* NTSC frames per second: the game's fade times are in frames */
 #define DECLICK_S 0.02     /* a stop, start or switch ramps over this long */
 
@@ -241,13 +243,94 @@ static void add(const entry *e)
     L.e[L.n++] = *e;
 }
 
+/* Also try the common CT names directly: native directory enumeration may
+   fail even though fopen can read the files. No rename or manifest is needed. */
+static music_scan_info scan;
+const music_scan_info *music_scan_status(void) { return &scan; }
+
+static void auto_track(const char *dir, const char *name, int track)
+{
+    char path[4096], err[256];
+    if (find(track) || snprintf(path, sizeof path, "%s/%s", dir, name) >= (int)sizeof path)
+        return;
+    FILE *probe = fopen(path, "rb");
+    if (!probe) {
+        if (errno != ENOENT && errno != ENOTDIR) {
+            snprintf(scan.error, sizeof scan.error, "Sem acesso ao arquivo (erro %d)", errno);
+            fprintf(stderr, "music: cannot open %s: errno %d\n", path, errno);
+        }
+        return;
+    }
+    fclose(probe);
+    scan.found++;
+    decoder dec;
+    if (dec_open(&dec, path, err, sizeof err)) {
+        scan.rejected++;
+        snprintf(scan.error, sizeof scan.error, "PCM invalido ou leitura incompleta");
+        fprintf(stderr, "music: skipping %s: %s\n", path, err);
+        dec_close(&dec);
+        return;
+    }
+    dec_close(&dec);
+    entry e = {0};
+    e.song = track;
+    e.loop = !(track == 15 || track == 28 || track == 36 || track == 37 ||
+               track == 43 || track == 46 || track == 48 || track == 61 ||
+               track == 63 || track == 72);
+    e.loop_start = e.loop_end = -1;
+    e.volume = 1.0;
+    e.follow_fades = 1;
+    snprintf(e.file, sizeof e.file, "%s", path);
+    int before = L.n;
+    add(&e);
+    if (L.n > before && !scan.directory[0])
+        snprintf(scan.directory, sizeof scan.directory, "%s", dir);
+}
+
+static void load_auto(const char *dir)
+{
+    int before = L.n;
+    static const char *const prefixes[] = {"chrono_msu", "chrono_msu1"};
+    for (size_t p = 0; p < sizeof prefixes / sizeof prefixes[0]; p++)
+        for (int track = 1; track <= 83; track++) {
+            char name[64];
+            snprintf(name, sizeof name, "%s-%d.pcm", prefixes[p], track);
+            auto_track(dir, name, track);
+        }
+    DIR *d = opendir(dir);
+    struct dirent *de;
+    while (d && (de = readdir(d))) {
+        const char *dash = strrchr(de->d_name, '-');
+        if (!dash || dash == de->d_name || !has_ext(de->d_name, ".pcm"))
+            continue;
+        char *end;
+        long track = strtol(dash + 1, &end, 10);
+        if (end == dash + 1 || track < 1 || track > 83 || strcasecmp(end, ".pcm"))
+            continue;
+        /* Don't report a rejected directly-probed file twice. */
+        char known[64];
+        int probed = 0;
+        for (size_t p = 0; p < sizeof prefixes / sizeof prefixes[0]; p++) {
+            snprintf(known, sizeof known, "%s-%ld.pcm", prefixes[p], track);
+            probed |= !strcmp(known, de->d_name);
+        }
+        if (!probed)
+            auto_track(dir, de->d_name, (int)track);
+    }
+    if (d)
+        closedir(d);
+    fprintf(stderr, "music: scanned %s: %d automatic CT tracks\n", dir, L.n - before);
+}
+
 static void load_one(const char *dir)
 {
     char path[4096], line[2048];
     snprintf(path, sizeof path, "%s/pack.toml", dir);
     FILE *f = fopen(path, "r");
-    if (!f)
-        return;   /* packs.c says so */
+    if (!f) {
+        load_auto(dir);
+        return;
+    }
     packs_toml_line t = {0};
     entry e;
     int in_music = 0, before = L.n;
@@ -269,7 +352,11 @@ static void load_one(const char *dir)
             if (!strcmp(t.key, "song"))
                 e.song = (int)strtol(t.val, NULL, 0);
             else if (!strcmp(t.key, "file")) {
-                if (snprintf(e.file, sizeof e.file, "%s/%s", dir, t.val) >= (int)sizeof e.file)
+                char why[96];
+                if (packs_path_ok(dir, t.val, why, sizeof why)) {
+                    fprintf(stderr, "music: %s: file \"%s\": %s: skipped\n", dir, t.val, why);
+                    e.file[0] = 0;
+                } else if (snprintf(e.file, sizeof e.file, "%s/%s", dir, t.val) >= (int)sizeof e.file)
                     e.file[0] = 0;
             } else if (!strcmp(t.key, "loop"))
                 e.loop = truthy(t.val);
@@ -287,6 +374,8 @@ static void load_one(const char *dir)
     fclose(f);
     if (L.n > before)
         fprintf(stderr, "music: %s: %d songs\n", dir, L.n - before);
+    /* An empty/art-only manifest must not hide PCM files beside it. */
+    load_auto(dir);
 }
 
 /* ---- playback ---- */
@@ -502,6 +591,7 @@ void music_mix(int16_t *stereo, int n)
 static int load_dirs(void)
 {
     music_unload();
+    memset(&scan, 0, sizeof scan);
     for (int k = 0; k < L.ndirs; k++)
         load_one(L.dirs[k]);
     return L.n;

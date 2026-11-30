@@ -38,6 +38,12 @@ int music_load(const char *const *dirs, int n);
 int music_reload(void);
 void music_unload(void);
 int music_count(void);
+/* Diagnostics for automatically discovered CT PCM files, valid until reload. */
+typedef struct {
+    int found, rejected;
+    char directory[4096], error[128];
+} music_scan_info;
+const music_scan_info *music_scan_status(void);
 /* The mapped file of a song, or NULL. */
 const char *music_file(int song);
 

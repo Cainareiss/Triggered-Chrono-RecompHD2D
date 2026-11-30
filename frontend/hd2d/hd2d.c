@@ -56,6 +56,11 @@ typedef char GLchar;
 #define GL_BLEND                    0x0BE2
 #define GL_SCISSOR_TEST             0x0C11
 #define GL_UNPACK_ALIGNMENT         0x0CF5
+#define GL_UNPACK_ROW_LENGTH        0x0CF2
+#define GL_UNPACK_SKIP_ROWS         0x0CF3
+#define GL_UNPACK_SKIP_PIXELS       0x0CF4
+#define GL_UNPACK_SWAP_BYTES        0x0CF0
+#define GL_PIXEL_UNPACK_BUFFER      0x88EC
 #define GL_PACK_ALIGNMENT           0x0D05
 #define GL_TEXTURE_2D               0x0DE1
 #define GL_UNSIGNED_BYTE            0x1401
@@ -487,7 +492,17 @@ void hd2d_set_smooth(int on) { smooth_3d = on != 0; }
 int hd2d_smooth(void) { return smooth_3d; }
 int hd2d_aspect(void) { return aspect_mode; }
 void hd2d_set_timing(int on) { timing = on; }
-int hd2d_wants_scene(void) { return presets[cur_preset].scene3d; }
+static int battle_mode = HD2D_BATTLE_HD;
+static int battle_status;
+static s3d_gate scene_gate;
+void hd2d_set_battle_mode(int mode)
+{
+    battle_mode = mode < 0 || mode > HD2D_BATTLE_3D ? HD2D_BATTLE_HD : mode;
+    memset(&scene_gate, 0, sizeof scene_gate);
+}
+int hd2d_battle_mode(void) { return battle_mode; }
+int hd2d_battle_status(void) { return battle_status; }
+int hd2d_wants_scene(void) { return presets[cur_preset].effects || battle_mode == HD2D_BATTLE_3D; }
 double hd2d_last_ms(void) { return last_ms; }
 
 /* The 3D diorama's quality, as set (0 / -1: the preset's). */
@@ -1112,6 +1127,8 @@ static int target_make(target *t, int w, int h, int fp)
 int hd2d_init(int gles)
 {
     memset(&g, 0, sizeof g);
+    memset(&scene_gate, 0, sizeof scene_gate);
+    battle_status = 0;
     g.gles = gles;
     g.focus_y = 0.55f;
     if (load_gl())
@@ -1996,14 +2013,16 @@ static void s3d_upload(GLuint vbo, GLuint ebo, const s3d_mesh *m, GLenum usage)
 }
 
 /* Geometry and the console's state for this frame. */
-static void s3d_update(const ct_scene *sc)
+static int scene_cards(const ct_scene *sc) { return sc->mode == CT_SCENE_BATTLE || user_cards; }
+static float scene_tilt(const ct_scene *sc) { return sc->mode == CT_SCENE_BATTLE ? 35.0f : g.s3.tilt; }
+static int s3d_update(const ct_scene *sc)
 {
-    s3d_params p = {g.s3.hmax, 1.0f, user_cards, 0.0f};
+    s3d_params p = {g.s3.hmax, 1.0f, scene_cards(sc), 0.0f};
     {   /* port: the cards' south shift for this tilt (rebuilt when it changes) */
-        float t = g.s3.tilt * 3.14159265f / 180.0f;
+        float t = scene_tilt(sc) * 3.14159265f / 180.0f;
         p.card_shift = t > 0.05f ? tanf(t) : 0.05f;
     }
-    float tilt = g.s3.tilt * 3.14159265f / 180.0f;
+    float tilt = scene_tilt(sc) * 3.14159265f / 180.0f;
     /* Upright things are foreshortened by sin(tilt), floors by cos(tilt):
        sprites taller by their ratio keep the proportions they were drawn
        with (walls keep the map's grid instead). */
@@ -2026,19 +2045,25 @@ static void s3d_update(const ct_scene *sc)
 
     uint32_t eh = s3d_empty_hash(sc);
     if (!g.s3.have_map || sc->map_generation != g.s3.map_gen || eh != g.s3.empty_hash ||
-        sc->mode != g.s3.map_mode || g.model_built != g.model_gen || g.s3.map_cards != user_cards ||
-        g.s3.map_tilt != g.s3.tilt ||
+        sc->mode != g.s3.map_mode || g.model_built != g.model_gen || g.s3.map_cards != scene_cards(sc) ||
+        g.s3.map_tilt != scene_tilt(sc) ||
         (sc->mode == CT_SCENE_FIELD && !s3d_room_matches(sc))) {
         /* port: asset packs' models: their cell hook first, then (below,
            once the map's heights are known) their triangles */
-        if (g.model_fn)
+        if (g.model_fn && sc->mode != CT_SCENE_BATTLE)
             g.model_fn(g.model_user, sc, NULL);
+        if (sc->mode == CT_SCENE_BATTLE)
+            s3d_set_cell_hook(NULL, NULL);
         if ((sc->mode == CT_SCENE_WORLD ? s3d_build_world(sc, &g.s3.map)
-                                        : s3d_build_map(sc, &p, &g.s3.map)) < 0)
+                                        : s3d_build_map(sc, &p, &g.s3.map)) < 0) {
+            g.s3.have_map = 0;
             fprintf(stderr, "hd2d: out of memory for the 3D map\n");
+            p_glBindVertexArray(g.vao);
+            return -1;
+        }
         hd2d_models mo;
         memset(&mo, 0, sizeof mo);
-        if (g.model_fn && g.model_fn(g.model_user, sc, &mo) > 0)
+        if (sc->mode != CT_SCENE_BATTLE && g.model_fn && g.model_fn(g.model_user, sc, &mo) > 0)
             models_upload(&mo);
         else
             models_free();
@@ -2055,8 +2080,8 @@ static void s3d_update(const ct_scene *sc)
         g.s3.map_ni_floor = g.s3.map.ni_floor;
         g.s3.map_gen = sc->map_generation;
         g.s3.map_mode = sc->mode;
-        g.s3.map_cards = user_cards;
-        g.s3.map_tilt = g.s3.tilt;
+        g.s3.map_cards = scene_cards(sc);
+        g.s3.map_tilt = scene_tilt(sc);
         g.s3.empty_hash = eh;
         g.s3.have_map = 1;
     }
@@ -2093,6 +2118,7 @@ static void s3d_update(const ct_scene *sc)
                           GL_UNSIGNED_SHORT, pack_lut);
     }
     p_glBindVertexArray(g.vao);
+    return 0;
 }
 
 /* The map's copies to draw, as offsets (px): one, or for a wrapping world
@@ -2103,7 +2129,7 @@ static int cloud_first, cloud_ni;   /* the overlay plane, in the sprite mesh */
 
 static void s3d_draw(int raised_only, int prog)
 {
-    if (!raised_only && prog == P3_SCENE && user_cards) {
+    if (!raised_only && prog == P3_SCENE && g.s3.map_cards) {
         /* port: layered cards, drawn in the console's order: the ground
            and front layer, the sprites under priority 3 (depth tested
            against those), then the overhead cards over them, then the
@@ -2381,6 +2407,23 @@ static void s3d_box_mask(const ct_scene *sc, const uint8_t *bgrx, const uint8_t 
                 }
         }
     }
+    if (sc->mode == CT_SCENE_BATTLE) {
+        /* Separate top/bottom HUDs are not joined across the whole arena. */
+        for (int half = 0; half < 2; half++) {
+            int first = SCHED_HEIGHT, last = -1;
+            for (int y = half * SCHED_HEIGHT / 2; y < (half + 1) * SCHED_HEIGHT / 2; y++) {
+                int n = 0;
+                for (int x = 0; x < SCHED_WIDTH; x++) n += (layers[y * SCHED_WIDTH + x] & 7u) == 2u;
+                if (n >= 4) { if (y < first) first = y; last = y; }
+            }
+            if (last >= first) {
+                first = first > 8 ? first - 8 : 0;
+                last = last + 8 < SCHED_HEIGHT ? last + 8 : SCHED_HEIGHT - 1;
+                for (int y = first; y <= last; y++) memset(mask + y * SCHED_WIDTH, 1, SCHED_WIDTH);
+                any = 1;
+            }
+        }
+    }
     if (any || was_set) {
         bind_tex(0, g.s3.t_box);
         p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SCHED_WIDTH, SCHED_HEIGHT, GL_RED_INTEGER,
@@ -2441,23 +2484,24 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     int aw = ao_base > 0.0f ? rw / div : 0, ah = ao_base > 0.0f ? rh / div : 0;
     if (s3d_resize(rw, rh, pw, ph, aw, ah))
         return -1;
-    s3d_update(sc);
+    if (s3d_update(sc)) return -1;
 
     /* The camera: looking at the middle of the console's view, tilted
        back from straight down, far enough off to show about its width. */
     /* The world map has a camera of its own (a higher one, if the user
        likes), centred on the console camera, including scripted pans (it wraps). */
     int world = sc->mode == CT_SCENE_WORLD;
-    float zoom = world ? g.s3.wzoom : s3d_integer_zoom(s3d_room_zoom(g.s3.zoom), rw);
+    int battle = sc->mode == CT_SCENE_BATTLE;
+    float zoom = battle ? 1.0f : world ? g.s3.wzoom : s3d_integer_zoom(s3d_room_zoom(g.s3.zoom), rw);
     float live_tilt, live_yaw;
     s3d_camera_offsets(sc, g.s3.dtilt, g.s3.dyaw, &live_tilt, &live_yaw);
-    float tilt_deg = (world ? g.s3.wtilt : g.s3.tilt) + live_tilt;
+    float tilt_deg = (world ? g.s3.wtilt : scene_tilt(sc)) + live_tilt;
     tilt_deg = tilt_deg < 0 ? 0 : tilt_deg > 80 ? 80 : tilt_deg;
     /* port: the field's layered cards with a long lens (14 degrees, from
        further off: the same view): with the wide one, cards and sprites
        drifted apart as the camera moved, and upright sprites leaned at the
        sides of the screen. */
-    float fov_deg = !world && user_cards && g.s3.fov > 14.0f ? 14.0f : g.s3.fov;
+    float fov_deg = battle ? 14.0f : !world && user_cards && g.s3.fov > 14.0f ? 14.0f : g.s3.fov;
     float tilt = tilt_deg * 3.14159265f / 180.0f, fovy = fov_deg * 3.14159265f / 180.0f;
     float aspect = (float)pw / (float)ph;   /* the picture's, at any render scale */
     float dist = 128.0f / zoom / (tanf(fovy * 0.5f) * aspect);
@@ -2468,7 +2512,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
        sooner: the floor at the picture's edges stays on the map, give or
        take a margin the walls along an edge cover; a map smaller than the
        view is centered. */
-    if (!world) {
+    if (!world && !battle) {
         int x0, z0, x1, z1;
         s3d_map_bounds(&x0, &z0, &x1, &z1);
         const float margin = 24.0f;
@@ -2507,7 +2551,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     } else {
         s3d_view sv = {.focal = 0.5f * (float)rh / tanf(fovy * 0.5f), .near = dist * 0.15f,
                        .w = rw, .h = rh};
-        s3d_params sp = {g.s3.hmax, 1.0f, user_cards, tanf(tilt)};
+        s3d_params sp = {g.s3.hmax, 1.0f, scene_cards(sc), tanf(tilt)};
         float st = tilt_deg > 0.1f ? cosf(tilt) / sinf(tilt) : 1.4f;
         sp.stretch = g.s3.stretch > 0.0f ? g.s3.stretch
                     : st < 1.0f               ? 1.0f
@@ -2640,7 +2684,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     if (P == P3_SCENE) {   /* port: the cards' snap toward the console's picture */
         static const float snap[3] = {0.0f, 0.8f, 1.0f};
         float t = g.s3.map_tilt * 3.14159265f / 180.0f;
-        p_glUniform2f(U(P, "uCard"), user_cards ? snap[depth_3d] : 0.0f,
+        p_glUniform2f(U(P, "uCard"), battle ? 0.8f : user_cards ? snap[depth_3d] : 0.0f,
                       t > 0.05f ? tanf(t) : 0.05f);
         p_glUniform3f(U(P, "uEyeV"), eye[0], eye[1], eye[2]);
     }
@@ -2818,7 +2862,7 @@ static int s3d_scene_matches_console(const ct_scene *sc, const uint8_t *bgrx,
                                     const uint8_t *layers, const sched_ppu_state *st, int ui_z)
 {
     if (!sc || !bgrx || !layers || !sc->vram || !sc->cgram || !sc->brightness ||
-        (sc->mode != CT_SCENE_FIELD && sc->mode != CT_SCENE_WORLD) || (st && st->mode == 7))
+        (sc->mode != CT_SCENE_FIELD && sc->mode != CT_SCENE_WORLD && sc->mode != CT_SCENE_BATTLE) || (st && st->mode == 7))
         return 0;
     static const int sx[] = {16, 60, 104, 148, 192, 236};
     static const int sy[] = {16, 54, 92, 130, 168, 206};
@@ -2862,6 +2906,15 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
 {
     if (!g.ready || ow < 8 || oh < 8)
         return;
+    /* CPU upload pointers and tightly packed rows must not inherit pixel
+       transfer state from an overlay/consumer sharing the GL context. */
+    p_glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    p_glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    p_glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    p_glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+    p_glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+    if (!g.gles)
+        p_glPixelStorei(GL_UNPACK_SWAP_BYTES, 0);
     /* The profile's own readback goes before the clock starts. */
     prof.slot = (prof.slot + 1) % PROF_RING;
     prof_flush(prof.slot);
@@ -2876,11 +2929,31 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
     if (resize(ow, oh, pw, ph))
         return;
     const settings *s = &presets[cur_preset];
-    /* Furniture/sprite overlap has no reliable 3D height or pose metadata.
-       Preserve the complete console composition, including the blanket. */
+    int battle = g.s3.scene && g.s3.scene->mode == CT_SCENE_BATTLE;
+    settings battle_settings, flat_settings;
+    /* Furniture and transformed shots still require the exact composition.
+       Battle color math is already baked into bgrx: keep that 2D picture and
+       apply non-geometric HD effects instead of disabling the entire preset. */
     if ((g.s3.scene && g.s3.scene->mode == CT_SCENE_UI) || (st && st->mode == 7) ||
-        (s->scene3d && (s3d_field_needs_2d(g.s3.scene) || s3d_has_color_math(layers))))
+        s3d_scene_exact_2d(g.s3.scene) ||
+        (s->scene3d && s3d_field_needs_2d(g.s3.scene)))
         s = &presets[HD2D_OFF];
+    if (battle && battle_mode == HD2D_BATTLE_ORIGINAL)
+        s = &presets[HD2D_OFF];
+    else if (battle && s->effects) {
+        battle_settings = battle_mode == HD2D_BATTLE_3D ? presets[HD2D_3D] : *s;
+        battle_settings.scene3d = battle_mode == HD2D_BATTLE_3D;
+        s = &battle_settings;
+    }
+    const settings *s2 = s;
+    if (battle) {
+        flat_settings = *s;
+        flat_settings.scene3d = 0;
+        flat_settings.tilt = flat_settings.dof_tilt = flat_settings.dof_depth = 0;
+        flat_settings.relief = flat_settings.shadow = flat_settings.ao = 0;
+        flat_settings.rim = flat_settings.haze = flat_settings.point_light = 0;
+        s2 = &flat_settings;
+    }
     g.frame++;
 
     int ui_z;
@@ -2894,7 +2967,7 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
     dark_amt += (dark_target - dark_amt) * 0.1f;
     g.focus_y += (focus_target - g.focus_y) * 0.08f;
     /* Menus and full-screen text: ease the scene effects off. */
-    float scene_amt = ui_frac > 0.3f ? 0.0f : ui_frac > 0.15f ? (0.3f - ui_frac) / 0.15f : 1.0f;
+    float scene_amt = battle ? 1.0f : ui_frac > 0.3f ? 0.0f : ui_frac > 0.15f ? (0.3f - ui_frac) / 0.15f : 1.0f;
     if (st && st->mode == 7)
         ui_z = -1;
     /* Tilt-shift only where there is a scene to look down on: none on
@@ -2956,13 +3029,15 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
        fading an old 3D frame would briefly show the wrong map. */
     const ct_scene *sc = g.s3.scene;
     int scene_candidate = s->scene3d && g.s3.ok && sc &&
-                         (sc->mode == CT_SCENE_FIELD || sc->mode == CT_SCENE_WORLD) && sc->vram &&
+                         (sc->mode == CT_SCENE_FIELD || sc->mode == CT_SCENE_WORLD || sc->mode == CT_SCENE_BATTLE) && sc->vram && sc->cgram && sc->map_w && sc->map_h &&
                          !s3d_scene_exact_2d(sc) &&
                          !(st && st->mode == 7) &&
                          (sc->mode != CT_SCENE_FIELD || sc->player < sc->n_objects) &&
                          !(st && !((st->main_enabled | st->sub_enabled) & 3));
     int scene_matches = scene_candidate && s3d_scene_matches_console(sc, bgrx, layers, st, ui_z);
-    int want3 = scene_candidate && scene_matches;
+    int safe3 = scene_candidate && scene_matches && !s3d_has_color_math(layers);
+    int want3 = s3d_gate_step(&scene_gate, sc, safe3, !offscreen);
+    battle_status = !battle ? 0 : !s->effects ? 1 : want3 ? 3 : 2;
     int focus_change = 0;
     float aperture = s3d_focus_step(&g.s3.focus, sc, want3, &focus_change);
     if (focus_change & S3D_SCENE_CUT)
@@ -2972,7 +3047,7 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
     int world2d = sc && sc->mode == CT_SCENE_WORLD;
 
     if (amt3 < 1.0f)
-        light_pass(s, ui_z, scene_amt);
+        light_pass(s2, ui_z, scene_amt);
 
     /* The on-screen message (5 draws it). */
     float osd_alpha = 0.0f;
@@ -2987,11 +3062,11 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
     if (amt3 < 1.0f) {
         /* 2: the upscale into two planes, with the tilt: worked out in the
            passes that read the picture (bind_picture). */
-        float tilt = have_behind && !world2d ? s->tilt * scene_amt * field_amt : 0.0f;
+        float tilt = have_behind && !world2d ? s2->tilt * scene_amt * field_amt : 0.0f;
         /* Depth of field settings, shared by passes 3 and 5. */
-        float dof_tilt = world2d ? 0.0f : s->dof_tilt * scene_amt * field_amt;
-        float dof_depth = world2d ? 0.0f : s->dof_depth * scene_amt * field_amt;
-        post(s, px, py, pw, ph, ow, oh, offscreen, tilt, dof_tilt, dof_depth, osd_alpha, 0,
+        float dof_tilt = world2d ? 0.0f : s2->dof_tilt * scene_amt * field_amt;
+        float dof_depth = world2d ? 0.0f : s2->dof_depth * scene_amt * field_amt;
+        post(s2, px, py, pw, ph, ow, oh, offscreen, tilt, dof_tilt, dof_depth, osd_alpha, 0,
              0.0f, 1.0f);
     }
     if (amt3 > 0.0f) {
@@ -2999,15 +3074,17 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
             s3d_box_mask(sc, bgrx, layers, ui_z);
         if (want3 && s3d_render(sc, s, pw, ph, ui_z, scene_amt)) {
             g.s3.amt = 0.0f;
+            s3d_gate_step(&scene_gate, sc, 0, !offscreen);
+            if (battle) battle_status = 2;
             s3d_focus_step(&g.s3.focus, NULL, 0, NULL);
             /* Allocation failure must also replace a fully opaque 3D frame
                immediately; no 2D pass was drawn above when amt3 was 1. */
             if (amt3 >= 1.0f) {
-                light_pass(s, ui_z, scene_amt);
-                float tilt = have_behind && !world2d ? s->tilt * scene_amt * field_amt : 0.0f;
-                post(s, px, py, pw, ph, ow, oh, offscreen, tilt,
-                     world2d ? 0.0f : s->dof_tilt * scene_amt * field_amt,
-                     world2d ? 0.0f : s->dof_depth * scene_amt * field_amt, osd_alpha, 0, 0.0f,
+                light_pass(s2, ui_z, scene_amt);
+                float tilt = have_behind && !world2d ? s2->tilt * scene_amt * field_amt : 0.0f;
+                post(s2, px, py, pw, ph, ow, oh, offscreen, tilt,
+                     world2d ? 0.0f : s2->dof_tilt * scene_amt * field_amt,
+                     world2d ? 0.0f : s2->dof_depth * scene_amt * field_amt, osd_alpha, 0, 0.0f,
                      1.0f);
             }
         } else

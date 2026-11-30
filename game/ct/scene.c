@@ -39,6 +39,7 @@ enum {
 static const uint8_t field_nmi[4] = {0x5C, 0x63, 0xEA, 0xC0};
 /* Menu_InstallInterruptVectors: name entry, pause/save, shops and the
    other full-screen menu views all use JML $C2840E. */
+static const uint8_t battle_nmi[4] = {0x5C, 0x7C, 0xE7, 0xD1};
 static const uint8_t ui_nmi[4] = {0x5C, 0x0E, 0x84, 0xC2};
 /* Mode7Engine_Entry's cutscene vectors: setup/transfer and the overlay's
    per-frame handler. Several scenes mix Mode 7, Mode 1, HDMA and overlays,
@@ -125,6 +126,11 @@ int ct_game_scene(ct_scene *out)
             out->flags = CT_SCENE_SCRIPTED | CT_SCENE_EXACT_2D;
             return 0;
         }
+    if (!memcmp(w + NMI_VECTOR, battle_nmi, sizeof battle_nmi)) {
+        out->mode = CT_SCENE_BATTLE;
+        out->map_id = u16at(w, LOCATION) & 0x1FF;
+        return 0;
+    }
     if (!memcmp(w + NMI_VECTOR, ui_nmi, sizeof ui_nmi)) {
         out->mode = CT_SCENE_UI;
         return 0;

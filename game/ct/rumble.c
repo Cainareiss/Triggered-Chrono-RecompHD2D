@@ -41,6 +41,7 @@
  *   the field, $D1E77C a battle, others menus, the title and the maps
  *   (scene.c uses the same). */
 #include <stdint.h>
+#include <string.h>
 
 #include "bus.h"
 #include "cpu.h"
@@ -229,15 +230,54 @@ int ct_patch_rumble_gate(CPU *cpu)
 #define QUAKE_REPEAT 6          /* frames between pulses */
 #define QUAKE_LIMIT (60 * 12)   /* a long earthquake goes quiet after 12 s */
 
+/* The native engine-only title interprets the ROM, so function patches do
+   not run. Keep frame snapshots as a fallback; prefer precise patched events
+   whenever present. Never compare across a load/reset or battle transition. */
+static struct {
+    long frame;
+    int valid;
+    uint16_t hp[BATTLERS], max[BATTLERS];
+    uint8_t dead[BATTLERS], party[3];
+} previous;
+
 int ct_game_rumble(long frame);
 int ct_game_rumble(long frame)
 {
     const uint8_t *w = bus_wram();
     int battle = is(w, nmi_battle), field = is(w, nmi_field);
+    if (previous.valid && frame != previous.frame + 1) {
+        hit.pending = 0;
+        quake.on = 0;
+        previous.valid = 0;
+    }
+    int consecutive = previous.valid && frame == previous.frame + 1;
+    if (!hit.pending && battle && consecutive && !memcmp(previous.party, w + PARTY, 3)) {
+        for (int s = 0; s < BATTLERS; s++) {
+            unsigned rec = BATTLER + s * BATTLER_SIZE;
+            unsigned max = u16at(w, rec + 2);
+            hit.hp[s] = max == previous.max[s] ? previous.hp[s] : (uint16_t)u16at(w, rec);
+            hit.dead[s] = previous.dead[s];
+        }
+        /* Per-frame fallback cannot reliably classify critical hits; only
+           precise patches use that transient flag. */
+        hit.crit = 0;
+        hit.tech = w[ACTION] >= 1 && w[ACTION] < 0x75;
+        hit.actor = actor_slot(w, w[ACTION]);
+        hit.pending = 1;
+    }
     if (hit.pending) {
         hit.pending = 0;
         if (battle)
             battle_results(w);
+    }
+    previous.valid = battle;
+    previous.frame = frame;
+    memcpy(previous.party, w + PARTY, 3);
+    for (int s = 0; s < BATTLERS; s++) {
+        unsigned rec = BATTLER + s * BATTLER_SIZE;
+        previous.hp[s] = (uint16_t)u16at(w, rec);
+        previous.max[s] = (uint16_t)u16at(w, rec + 2);
+        previous.dead[s] = w[rec + BATTLER_DEAD] >> 7;
     }
     if (quake.on) {
         if (!field || w[quake.at] != quake.on) {

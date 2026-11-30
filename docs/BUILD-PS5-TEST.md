@@ -150,9 +150,10 @@ Both contain the same native title and no ROM. The raw image is the recommended
 first USB test; the full app folder remains an alternative for FTP installation.
 
 No ROM belongs in a shared candidate. For a folder deployment, the owner may put
-their own headerless USA 1.0 dump at `/data/homebrew/PPSA28361/rom.sfc`. For an
+their own headerless USA 1.0 dump at `/data/homebrew/PPSA28361/rom.sfc` or
+`/data/homebrew/PPSA28361/rom.smc`. For an
 image deployment, keep the ROM outside the read-only image at
-`/data/ct-recomp/rom.sfc`, or at `ct-recomp/rom.sfc` on a USB drive exposed by
+`/data/ct-recomp/rom.sfc` / `rom.smc`, or at `ct-recomp/rom.sfc` / `rom.smc` on a USB drive exposed by
 the console as `/mnt/usb0` or `/mnt/usb1`.
 
 ## Safe first hardware test
@@ -188,3 +189,18 @@ Report the console firmware, loader and mount versions, selected resolution,
 candidate SHA-256, module or interpreter mode, reproduction steps and logs.
 Native compilation success alone is not evidence that a hardware scenario
 passed.
+
+## MSU-CAM-r5 candidate
+
+The menu version suffix is `MSU-CAM-r5`. This identifies the rebuilt executable
+and distinguishes it from earlier packages that shared the same commit/version.
+The package includes current sources (including the Portuguese menu), tests,
+folder, exFAT and FFPFSC images. See MSU1.md for discovery and camera-menu fixes.
+Native compilation and local regression tests passed; PS5 playback and GPU
+initialization require the user's hardware test and log when failing.
+
+## UPDATE-r6
+
+See [UPDATE-r6.md](UPDATE-r6.md) for the in-place update and validation scope.
+The runtime library remains identical to r5; only eboot.bin needs replacing
+in a folder installation. Replacing an image preserves external /data content.

@@ -1,5 +1,7 @@
 # Triggered Chrono
 
+**PS5 r7:** [instalação, batalhas HD-2D/3D, comparação com o PC e limites de validação](docs/PS5-R7.md).
+
 An unofficial, fan-made static recompilation of Chrono Trigger (SNES, US 1.0) into a native
 PC port, built on
 [ct-recomp](https://github.com/ThisIsAkill/ct-recomp) by Akhil Moola.

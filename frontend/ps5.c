@@ -150,6 +150,11 @@ void ps5_init(const char *argv0)
     sceSystemServiceHideSplashScreen();
 }
 
+const char *ps5_program_dir(void)
+{
+    return self_dir[0] ? self_dir : "/app0";
+}
+
 /* Copy the regular files of from/ into to/ that to/ doesn't have yet, and
    one level of folders (states/). */
 static void copy_missing(const char *from, const char *to, int depth)
@@ -225,13 +230,16 @@ char *ps5_pref_path(const char *org, const char *app)
     return out;
 }
 
-/* rom.sfc in dir, else the first *.sfc / *.smc there: 1 with its path in
+/* rom.sfc or rom.smc in dir, else the first *.sfc / *.smc there: 1 with its path in
    out, or 0. */
 static int find_rom_in(const char *dir, char *out, size_t n)
 {
     if (!*dir)
         return 0;
     snprintf(out, n, "%s/rom.sfc", dir);
+    if (is_file(out))
+        return 1;
+    snprintf(out, n, "%s/rom.smc", dir);
     if (is_file(out))
         return 1;
     DIR *d = opendir(dir);
@@ -262,7 +270,7 @@ int ps5_find_files(const char **rom, const char **module, int want_module)
             }
         if (!*rom) {
             ps5_notify("ct-recomp: no ROM found.\nCopy your own headerless dump as "
-                       "rom.sfc into the app's folder or /data/ct-recomp.");
+                       "rom.sfc or rom.smc into the app's folder or /data/ct-recomp.");
             return 1;
         }
     }

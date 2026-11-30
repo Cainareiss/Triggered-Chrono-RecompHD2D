@@ -150,6 +150,15 @@ void s3d_camera_offsets(const ct_scene *s, float user_tilt, float user_yaw,
    per-line HDMA, mixed modes). Those frames must use the console composite. */
 int s3d_scene_exact_2d(const ct_scene *s);
 
+/* Unsafe frames fall back immediately. Re-entry requires stable evidence,
+   avoiding repeated 2D/3D flashes from intermittent scene mismatches.
+   advance=0 previews the decision without advancing it (screenshots). */
+typedef struct {
+    uint32_t map_id;
+    int mode, known, good, cooldown, active;
+} s3d_gate;
+int s3d_gate_step(s3d_gate *gate, const ct_scene *scene, int matches, int advance);
+
 /* Cutscene/scene focus transition. A hard scene cut also restarts the
    existing 2D -> 3D crossfade; smaller authored changes only restart the
    12-frame aperture ease. */

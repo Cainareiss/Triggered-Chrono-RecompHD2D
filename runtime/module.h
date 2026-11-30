@@ -54,12 +54,13 @@
 #define CT_SCENE_MAX_PIECES  16
 
 enum {                       /* ct_scene.mode */
-    CT_SCENE_OTHER = 0,      /* not a map view (battle, title...): draw it as a 2D scene */
+    CT_SCENE_OTHER = 0,      /* other non-map views: draw as a 2D scene */
     CT_SCENE_FIELD = 1,      /* a map view, as the cells, layers and objects describe it */
     CT_SCENE_WORLD = 2,      /* an overworld: a big map of 8 px cells, maybe wrapping, seen
                                 from above; layers 0 and 1 are its tiles, layer 2 an overlay
                                 (clouds) with its own scroll (overlay_*) */
     CT_SCENE_UI = 3,         /* full-screen UI (menu, name entry, shop...): plain and sharp */
+    CT_SCENE_BATTLE = 4,     /* combat: composited 2D scene with HD effects, no map geometry */
 };
 
 enum {                       /* ct_scene.flags */

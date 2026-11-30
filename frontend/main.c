@@ -391,6 +391,7 @@ static int pack_sheets_scale = 4;   /* --pack-export-scale N */
 #define MAX_PACK_NAMES 16
 static char pack_names[MAX_PACK_NAMES][256];   /* loaded, highest priority first */
 static int n_pack_names, packs_given;          /* --pack seen: beats settings.ini */
+static int msu_enabled = 1;                    /* PS5's automatic MSU-1 music folder */
 static int preset_forced = -1;   /* the saved look, while packs force the GL path */
 static uint16_t pack_map[SCHED_WIDTH * SCHED_HEIGHT * 4];
 static double pack_map_ms;   /* CPU time building the maps, and how many */
@@ -449,6 +450,35 @@ static char *pack_dir(const char *game_id, const char *name)
     return p;
 }
 
+/* Scan every MSU root; an empty/stale title folder must not hide /data.
+   Keep the writable folder first so installing an update retains the music. */
+#define MSU_ROOTS 5
+static int ps5_msu_dirs(char paths[MSU_ROOTS][1024], const char **dirs)
+{
+#ifdef CT_PS5
+    const char *roots[] = {"/data/ct-recomp", ps5_program_dir(), "/app0",
+                          "/mnt/usb0/ct-recomp", "/mnt/usb1/ct-recomp"};
+    mkdir("/data/ct-recomp", 0777);
+    mkdir("/data/ct-recomp/MSU", 0777);
+    int n = 0;
+    for (size_t k = 0; k < MSU_ROOTS; k++) {
+        snprintf(paths[n], sizeof paths[n], "%s/MSU", roots[k]);
+        int duplicate = 0;
+        for (int j = 0; j < n; j++)
+            duplicate |= !strcmp(paths[n], paths[j]);
+        if (!duplicate) {
+            dirs[n] = paths[n];
+            n++;
+        }
+    }
+    return n;
+#else
+    (void)paths;
+    (void)dirs;
+    return 0;
+#endif
+}
+
 /* port: HD text (hdtext.h): settings.ini hd_font=PATH (a name without a
    slash: the fonts/ folder in the data folder), --hd-font PATH. The
    picture with the console's glyphs taken out, and the overlay, are made
@@ -489,12 +519,17 @@ static int packs_setup_ex(const char *game_id, int art)
 {
     const char *dirs[MAX_PACK_NAMES] = {0};
     char *owned[MAX_PACK_NAMES];
+    const char *music_dirs[MAX_PACK_NAMES + MSU_ROOTS];
     int n = 0;
     for (int k = 0; k < n_pack_names; k++)
         if ((owned[n] = pack_dir(game_id, pack_names[k])))
             dirs[n] = owned[n], n++;
     int r = n && art ? packs_load(dirs, n) : 0;
-    music_load(dirs, n);   /* port: audio packs */
+    char msu_dirs[MSU_ROOTS][1024];
+    int nmusic = msu_enabled ? ps5_msu_dirs(msu_dirs, music_dirs) : 0;
+    for (int k = 0; k < n; k++)
+        music_dirs[nmusic++] = dirs[k];
+    music_load(music_dirs, nmusic);   /* port: audio packs */
     for (int k = 0; k < n; k++)
         free(owned[k]);
     return r;
@@ -598,6 +633,9 @@ static touch_opts touch_o = {0, 15};
    focused, the mouse cursor hidden after 2 s without moving. */
 static int volume = 100, mute_unfocused, focused = 1;
 static int mute_run;   /* port: --mute (and --pad-test): silent this run, nothing saved */
+#ifdef CT_PS5
+static int hd2d_init_failed;
+#endif
 static int renderer_saved = -1;   /* settings.ini renderer=plain|hd2d: the menu's choice, -1 none */
 static int menu_ready;        /* menu_init done: ACTION_MENU opens it */
 static int menu_hold_mask;    /* after closing: pad 1 kept from the game until let go */
@@ -1177,6 +1215,28 @@ static int get_renderer(void *u) { (void)u; return renderer_saved >= 0 ? rendere
 static void set_renderer(void *u, int v) { (void)u; renderer_saved = v; }
 static int on_plain(void *u) { (void)u; return !hd2d_mode; }
 
+static const char *const battle_labels[] = {"Original 2D", "HD-2D", "Diorama 3D (experimental)"};
+static const char *const battle_values[] = {"original", "hd2d", "3d"};
+static int get_battle_mode(void *u) { (void)u; return hd2d_battle_mode(); }
+static void set_battle_mode(void *u, int v)
+{
+    (void)u;
+    hd2d_set_battle_mode(v);
+}
+static const char *battle_status_text(void *u, char *buf, size_t n)
+{
+    (void)u; (void)buf; (void)n;
+    if (!hd2d_mode) return "Requer renderizador HD-2D; feche e reabra apos mudar";
+    if (hd2d_preset() == HD2D_OFF) return "Selecione um visual HD-2D para aplicar";
+    switch (hd2d_battle_status()) {
+    case 1: return "Batalha em Original 2D";
+    case 2: return hd2d_battle_mode() == HD2D_BATTLE_3D ?
+        "HD-2D: aguardando cena estavel e compativel com 3D" : "Batalha em HD-2D";
+    case 3: return "Diorama de batalha 3D ativo";
+    default: return "Fora de batalha";
+    }
+}
+
 /* Look */
 static const char *const preset_labels[HD2D_PRESETS] = {"Original", "HD-2D subtle", "HD-2D",
                                                         "HD-2D Steam Deck", "HD-2D 3D diorama",
@@ -1197,6 +1257,31 @@ static void set_preset(void *u, int v)
     if (frontend_ready && hd2d_mode)
         sched_set_behind(hd2d_wants_behind());
 }
+#ifdef CT_PS5
+static void run_enable_3d(void *u)
+{
+    set_renderer(u, 1);
+    set_preset(u, HD2D_3D);
+    settings_changed();
+    osd(hd2d_mode ? "Diorama 3D ativado; camera liberada" :
+                   "Diorama 3D salvo; feche e reabra o jogo");
+}
+static const char *renderer_status_text(void *u, char *buf, size_t n)
+{
+    (void)u;
+    (void)buf;
+    (void)n;
+    if (hd2d_init_failed)
+        return "Falha OpenGL: 2D de seguranca (veja o log)";
+    if (renderer_saved >= 0 && renderer_saved != !!hd2d_mode)
+        return "Mudanca de renderizador: reinicie o jogo";
+    if (!hd2d_mode)
+        return "Original 2D: use Ativar diorama 3D";
+    if (hd2d_preset() == HD2D_3D || hd2d_preset() == HD2D_DECK3D)
+        return "Diorama 3D selecionado; camera liberada";
+    return "HD-2D sem diorama: use Ativar diorama 3D";
+}
+#endif
 static const char *const aspect_labels[HD2D_ASPECTS] = {"4:3", "Pixel 8:7", "Stretch"};
 static const char *const dof_labels[3] = {"Off", "Low", "Full"},
                          *const dof_values[3] = {"off", "low", "full"};
@@ -1356,7 +1441,27 @@ static int ps5_display = 0;   /* 1080p: the 3D diorama ran at 30 fps at 4K */
 static const char *const ps5_display_labels[3] = {"1080p", "1440p", "4K"},
                          *const ps5_display_values[3] = {"1080", "1440", "2160"};
 static int get_ps5_display(void *u) { (void)u; return ps5_display; }
-static void set_ps5_display(void *u, int v) { (void)u; ps5_display = v < 0 || v > 2 ? 2 : v; }
+static void set_ps5_display(void *u, int v)
+{
+    (void)u;
+    ps5_display = v < 0 || v > 2 ? 0 : v;
+    if (frontend_ready) {
+        /* An explicit resolution choice requests native 3D pixels too.
+           A lower manual scale can still be chosen afterwards for speed. */
+        hd2d_set_render_scale(1.0f);
+        osd("Resolucao salva; feche e reabra o jogo para aplicar");
+    }
+}
+static const char *ps5_output_text(void *u, char *buf, size_t n)
+{
+    (void)u;
+    int w = 0, h = 0;
+    if (win && glctx)
+        SDL_GL_GetDrawableSize(win, &w, &h);
+    int wanted = ps5_display == 2 ? 2160 : ps5_display == 1 ? 1440 : 1080;
+    snprintf(buf, n, "%dx%d%s", w, h, h && h != wanted ? " (reinicie para aplicar)" : "");
+    return buf;
+}
 #endif
 static int get_pacing(void *u) { (void)u; return pace_opt; }
 static void set_pacing(void *u, int v)
@@ -1497,13 +1602,16 @@ static void packs_apply(void)
         return;
     }
     packs_unload();
-    int r = n_pack_names ? packs_setup(menu_game_id) : 0;
+    int r = packs_setup(menu_game_id);
     packs_upload();
     sched_set_prov(want_prov());
     char msg[64];
     int n;
     packs_entries(&n);
-    snprintf(msg, sizeof msg, r < 0 ? "Packs: none readable" : "Packs: %d replacements", n);
+    if (music_count() > 0)
+        snprintf(msg, sizeof msg, "MSU: %d tracks loaded", music_count());
+    else
+        snprintf(msg, sizeof msg, r < 0 ? "Packs: none readable" : "Packs: %d replacements", n);
     osd(msg);
 }
 
@@ -1555,6 +1663,51 @@ static void run_pack_reload(void *u)
 }
 static int can_reload(void *u) { (void)u; return hd2d_mode && n_pack_names > 0; }
 
+#ifdef CT_PS5
+static int get_msu_enabled(void *u) { (void)u; return msu_enabled; }
+static const char *msu_status_text(void *u, char *buf, size_t n);
+static void reload_msu_audio(void)
+{
+    packs_setup_ex(menu_game_id ? menu_game_id : "ct", 0);
+    char msg[128];
+    osd(msu_status_text(NULL, msg, sizeof msg));
+}
+static void set_msu_enabled(void *u, int v)
+{
+    (void)u;
+    msu_enabled = !!v;
+    if (frontend_ready)
+        reload_msu_audio();
+}
+static const char *msu_status_text(void *u, char *buf, size_t n)
+{
+    (void)u;
+    if (!msu_enabled)
+        return "Desativado";
+    const music_scan_info *scan = music_scan_status();
+    if (scan->rejected)
+        snprintf(buf, n, "%d carregadas; %d PCM rejeitados", music_count(), scan->rejected);
+    else if (music_count())
+        snprintf(buf, n, "%d faixas carregadas", music_count());
+    else
+        return scan->error[0] ? scan->error : "Nenhuma faixa encontrada nas pastas MSU";
+    return buf;
+}
+static const char *msu_path_text(void *u, char *buf, size_t n)
+{
+    (void)u;
+    const char *path = music_scan_status()->directory;
+    snprintf(buf, n, "%s", path[0] ? path : "/data/ct-recomp/MSU");
+    return buf;
+}
+
+static void run_msu_scan(void *u)
+{
+    (void)u;
+    reload_msu_audio();
+}
+#endif
+
 static void pack_dump_live_close(void)
 {
     if (pack_dump_live) {
@@ -1596,13 +1749,13 @@ static const char *packs_count_text(void *u, char *buf, size_t n)
     (void)u;
     int e = 0;
     packs_entries(&e);
-    snprintf(buf, n, "%d loaded, %d replacements", n_pack_names, packs_active() ? e : 0);
+    snprintf(buf, n, "%d carregados, %d substituições", n_pack_names, packs_active() ? e : 0);
     return buf;
 }
 
 /* The pack rows, rebuilt each time the menu opens (the folder may change). */
 #ifdef CT_PS5
-static char packs_scan_text[160] = "not checked";
+static char packs_scan_text[160] = "não verificada";
 static const char *packs_scan_get(void *u, char *buf, size_t n)
 {
     (void)u;
@@ -1729,8 +1882,8 @@ static void packs_refresh(void)
     {
         int ds2[3];
         ps5_dir_status(ds2);
-        snprintf(packs_scan_text, sizeof packs_scan_text, "%s, %d seen, %d packs (%x %x %x)",
-                 d ? "opened" : "not readable", scan_entries, n_packs_listed - scan_packs0,
+        snprintf(packs_scan_text, sizeof packs_scan_text, "%s, %d itens, %d pacotes (%x %x %x)",
+                 d ? "acessada" : "inacessível", scan_entries, n_packs_listed - scan_packs0,
                  (unsigned)ds2[0], (unsigned)ds2[1], (unsigned)ds2[2]);
     }
 #endif
@@ -1807,7 +1960,7 @@ static void set_audio_interp(void *u, int v) { (void)u; sched_set_audio_interp(v
 static const char *version_text(void *u, char *buf, size_t n)
 {
     (void)u;
-    snprintf(buf, n, "%s", CT_VERSION);
+    snprintf(buf, n, "%s / UPDATE-r7", CT_VERSION);
     return buf;
 }
 static const char *license_text(void *u, char *buf, size_t n)
@@ -1837,6 +1990,20 @@ static void register_settings(void)
         action_labels[a] = action_title((ct_action)a);
 
     /* Look */
+    settings_register(&(setting){.key = "battle_mode", .label = "Visual das batalhas",
+        .category = "Look", .type = SETTING_ENUM, .options = battle_labels,
+        .values = battle_values, .count = 3, .get = get_battle_mode, .set = set_battle_mode,
+        .help = "Original, efeitos HD-2D ou cenario 3D com sprites 2D. O diorama usa camera fixa; magias e cenas incompativeis retornam ao HD-2D."});
+    settings_register(&(setting){.label = "Estado da batalha", .category = "Look",
+        .type = SETTING_INFO, .text = battle_status_text});
+#ifdef CT_PS5
+    settings_register(&(setting){.label = "Estado do renderizador", .category = "Look",
+                                 .type = SETTING_INFO, .text = renderer_status_text,
+                                 .help = "A camera 3D exige o diorama. Cenas incompativeis continuam usando a imagem 2D de seguranca."});
+    settings_register(&(setting){.label = "Ativar diorama 3D", .category = "Look",
+                                 .type = SETTING_ACTION, .run = run_enable_3d,
+                                 .help = "Seleciona HD-2D e o diorama 3D. Se o renderizador Original estiver ativo, feche e reabra o jogo para aplicar."});
+#endif
     settings_register(&(setting){
         .label = "Renderer", .category = "Look", .type = SETTING_ENUM, .options = renderer_labels,
         .count = 2, .get = get_renderer, .set = set_renderer, .flags = SETTING_RESTART,
@@ -1979,13 +2146,15 @@ static void register_settings(void)
                                  .help = "Always on in Steam's Game Mode. (F11)"});
 #endif
 #ifdef CT_PS5_GL
+    settings_register(&(setting){.label = "Saida efetiva", .category = "Display",
+        .type = SETTING_INFO, .text = ps5_output_text,
+        .help = "Tamanho real da superficie de desenho. A resolucao escolhida aplica ao reabrir o jogo; a escala 3D pode ser reduzida separadamente para ganhar desempenho."});
     settings_register(&(setting){
         .key = "ps5_resolution", .label = "Resolution", .category = "Display", .type = SETTING_ENUM,
         .options = ps5_display_labels, .values = ps5_display_values, .count = 3,
         .get = get_ps5_display, .set = set_ps5_display, .flags = SETTING_RESTART,
-        .help = "The picture the PS5 draws; the console scales it to the TV. 4K is the "
-                "sharpest (the 3D diorama is drawn at 1080 lines and upscaled), 1080p the "
-                "lightest. Takes effect on the next start."});
+        .help = "Escolhe a saida e define a escala 3D em 100%. Feche e reabra o jogo para aplicar. "
+                "4K nativo exige mais da GPU; reduza a escala 3D para ganhar desempenho."});
 #endif
     settings_register(&(setting){
         .key = "pacing", .label = "Frame pacing", .category = "Display", .type = SETTING_ENUM,
@@ -2083,6 +2252,21 @@ static void register_settings(void)
     qol_register_settings();
 
     /* Audio */
+#ifdef CT_PS5
+    settings_register(&(setting){.label = "MSU-1 soundtrack", .category = "Audio",
+                                 .type = SETTING_INFO, .text = msu_status_text,
+                                 .help = "Track status from the MSU folder. PCM files are scanned at startup or when you rescan."});
+    settings_register(&(setting){.label = "Pasta MSU", .category = "Audio",
+                                 .type = SETTING_INFO, .text = msu_path_text,
+                                 .help = "Pasta da primeira faixa PCM carregada; sem faixas, mostra a pasta recomendada. O log ct-recomp.log detalha as falhas de leitura."});
+    settings_register(&(setting){.key = "msu_enabled", .label = "Use MSU-1 music",
+                                 .category = "Audio", .type = SETTING_BOOL,
+                                 .get = get_msu_enabled, .set = set_msu_enabled,
+                                 .help = "Turn the MSU-1 soundtrack replacement on or off."});
+    settings_register(&(setting){.label = "Rescan MSU folder", .category = "Audio",
+                                 .type = SETTING_ACTION, .run = run_msu_scan,
+                                 .help = "Busca as faixas em todas as pastas MSU. A trilha entra na proxima troca de musica do jogo. Nao precisa renomear chrono_msu-N.pcm."});
+#endif
     settings_register(&(setting){.key = "volume", .label = "Volume", .category = "Audio",
                                  .type = SETTING_INT, .min = 0, .max = 100, .step = 5,
                                  .format = "%d%%", .get = get_volume, .set = set_volume,
@@ -3043,6 +3227,7 @@ static int open_window(const char *title, int scale, int fullscreen)
             /* port: the PS5 has OpenGL only through an OSMesa library the
                player adds (docs/PS5.md): without it, the plain picture. */
             fprintf(stderr, "ct_sdl: PS5: falling back to the original renderer\n");
+            hd2d_init_failed = 1;
             hd2d_mode = 0;
             return open_window(title, scale, fullscreen);
 #else
@@ -3121,10 +3306,14 @@ static int open_window(const char *title, int scale, int fullscreen)
             SDL_GetRendererOutputSize(ren, &w, &h);
         fprintf(stderr, "ct_sdl: window %dx%d%s\n", w, h,
                 SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN ? ", fullscreen" : "");
+#ifdef CT_PS5_GL
+        fprintf(stderr, "ct_ps5: requested %s; drawable %dx%d; 3D scale %.2f\n",
+                ps5_display_labels[ps5_display], w, h, (double)hd2d_render_scale());
+#endif
     }
     choose_pacing();
     {   /* port: the menu draws over this window (set up when first opened) */
-        menu_host mh = {win, hd2d_mode ? NULL : ren, gl_es, APP_NAME, CT_VERSION};
+        menu_host mh = {win, hd2d_mode ? NULL : ren, gl_es, APP_NAME, CT_VERSION " / UPDATE-r7"};
         menu_init(&mh);
         menu_ready = 1;
         cursor_shown = !game_mode;
@@ -3283,7 +3472,9 @@ int main(int argc, char **argv)
     register_settings();   /* port: the settings registry (settings.h), before reading them */
     settings_load();   /* port: saved HD-2D settings; options below override */
 #ifdef CT_PS5_GL
-    setenv("CT_PS5_DISPLAY_HEIGHT", ps5_display_values[ps5_display], 1);   /* before SDL_Init */
+    if (ps5_display > 0 && hd2d_render_scale() <= 0.0f)
+        hd2d_set_render_scale(1.0f);   /* native pixels; manual lower scale is preserved */
+    SDL_setenv("CT_PS5_DISPLAY_HEIGHT", ps5_display_values[ps5_display], 1);   /* before SDL_Init */
     /* port: the renderer's per-pass timings, every 30th frame, while the
        3D diorama's speed on the console is being tuned (docs/HD2D.md) */
     setenv("CT_HD2D_PROFILE", "/data/ct-recomp/hd2d-profile.txt", 0);
@@ -3566,13 +3757,17 @@ int main(int argc, char **argv)
                 fprintf(stderr, "ct_sdl: HD text: drawing through the GL renderer\n");
             }
         }
+        int auto_msu = 0;
+#ifdef CT_PS5
+        auto_msu = msu_enabled;
+#endif
         if (n_pack_names && no_hd2d) {
             fprintf(stderr, "ct_sdl: --no-hd2d: asset packs' art not loaded (it needs the GL "
                             "renderer); their music is\n");
             packs_setup_ex(game_id, 0);
-        } else if (n_pack_names) {
+        } else if (n_pack_names || auto_msu) {
             int r = packs_setup(game_id);
-            if (r < 0)
+            if (r < 0 && n_pack_names)
                 fprintf(stderr, "ct_sdl: no asset pack could be read\n");
             else if (packs_active() && !hd2d_mode) {
                 hd2d_mode = 1;

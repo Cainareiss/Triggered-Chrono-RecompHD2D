@@ -298,7 +298,7 @@ static void find_room(build_ctx *c)
 
 int s3d_room_matches(const ct_scene *s)
 {
-    return ctx_ok && ctx.s == s && s->mode == CT_SCENE_FIELD &&
+    return ctx_ok && ctx.s == s && (s->mode == CT_SCENE_FIELD || s->mode == CT_SCENE_BATTLE) &&
            ctx.camera_x == div_floor16(s->camera_x) &&
            ctx.camera_y == div_floor16(s->camera_y) &&
            ctx.camera_right == div_floor16(s->camera_x + 255) &&
@@ -309,13 +309,13 @@ void s3d_camera_target(const ct_scene *s, float at[3])
 {
     at[0] = (float)s->camera_x + 128.0f;
     at[1] = 0.0f;
-    at[2] = (float)s->camera_y + 120.0f;
+    at[2] = (float)s->camera_y + (s->mode == CT_SCENE_BATTLE ? 112.0f : 120.0f);
 }
 
 void s3d_camera_offsets(const ct_scene *s, float user_tilt, float user_yaw,
                         float *tilt, float *yaw)
 {
-    int scripted = s && (s->flags & CT_SCENE_SCRIPTED);
+    int scripted = s && ((s->flags & CT_SCENE_SCRIPTED) || s->mode == CT_SCENE_BATTLE);
     if (tilt)
         *tilt = scripted ? 0.0f : user_tilt;
     if (yaw)
@@ -325,6 +325,30 @@ void s3d_camera_offsets(const ct_scene *s, float user_tilt, float user_yaw,
 int s3d_scene_exact_2d(const ct_scene *s)
 {
     return s && (s->flags & CT_SCENE_EXACT_2D);
+}
+
+int s3d_gate_step(s3d_gate *gate, const ct_scene *s, int matches, int advance)
+{
+    if (!gate) return 0;
+    s3d_gate next = *gate;
+    if (!s) {
+        memset(&next, 0, sizeof next);
+    } else {
+        if (!next.known || next.mode != s->mode || next.map_id != s->map_id) {
+            memset(&next, 0, sizeof next);
+            next.known = 1; next.mode = s->mode; next.map_id = s->map_id;
+        }
+        if (!matches) {
+            next.active = next.good = 0;
+            next.cooldown = 45;
+        } else {
+            if (next.good < 12) next.good++;
+            if (next.cooldown > 0) next.cooldown--;
+            next.active = next.good >= 12 && !next.cooldown;
+        }
+    }
+    if (advance) *gate = next;
+    return next.active;
 }
 
 static int camera_delta(int32_t a, int32_t b, int span, int wrap)
@@ -735,7 +759,7 @@ int s3d_build_map(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
     ctx_ok = 0;
     m->nv = m->ni = m->ni_floor = 0;
     oom = 0;
-    if (s->mode != CT_SCENE_FIELD || !s->cells || !s->vram || s->map_w > MAXC ||
+    if ((s->mode != CT_SCENE_FIELD && s->mode != CT_SCENE_BATTLE) || !s->cells || !s->vram || s->map_w > MAXC ||
         s->map_h > MAXC)
         return 0;
     int hmax = p->hmax < 1 ? 1 : p->hmax > HMAX_CAP ? HMAX_CAP : p->hmax;
@@ -1023,7 +1047,7 @@ static void emit_image_grid(s3d_mesh *m, const s3d_sprite_image *im, int e,
 static int build_sprites_pass(const ct_scene *s, const s3d_params *p, const s3d_view *v,
                            s3d_mesh *m)
 {
-    if (s->mode != CT_SCENE_FIELD || !s->oam || !s->vram)
+    if ((s->mode != CT_SCENE_FIELD && s->mode != CT_SCENE_BATTLE) || !s->oam || !s->vram)
         return 0;
     uint8_t owned[128] = {0};
     /* port: each object's screen box and foot, for the entries no object
@@ -1125,7 +1149,7 @@ static int build_sprites_pass(const ct_scene *s, const s3d_params *p, const s3d_
             sprite_grid_at(v, p, foot, (float)(o->x - s->camera_x), (float)foot_sy + lift, &grid);
         }
         s3d_sprite_image im;
-        if (sprite_hook && (prio == 3) == spr_pass && sprite_hook(sprite_hook_user, s, k, &im)) {
+        if (s->mode != CT_SCENE_BATTLE && sprite_hook && (prio == 3) == spr_pass && sprite_hook(sprite_hook_user, s, k, &im)) {
             if (grid.valid)
                 emit_image_grid(m, &im, o->piece[0], v, &grid);
             else {
@@ -1216,7 +1240,7 @@ int s3d_build_sprites_view(const ct_scene *s, const s3d_params *p, const s3d_vie
     m->nv = m->ni = m->ni_floor = 0;
     oom = 0;
     n_blobs = 0;
-    if (s->mode != CT_SCENE_FIELD || !s->oam || !s->vram)
+    if ((s->mode != CT_SCENE_FIELD && s->mode != CT_SCENE_BATTLE) || !s->oam || !s->vram)
         return 0;
     for (spr_pass = 0; spr_pass < 2; spr_pass++) {
         build_sprites_pass(s, p, v, m);
@@ -1228,6 +1252,9 @@ int s3d_build_sprites_view(const ct_scene *s, const s3d_params *p, const s3d_vie
        renderer blends these in before the sprites, without depth writes),
        so walkers sit on the ground instead of floating over it. */
     n_blobs = 0;
+    /* OAM-only groups can include damage numerals and flying spells; their
+       contact with the ground is unknown. Do not invent foot shadows. */
+    if (s->mode == CT_SCENE_BATTLE) return oom ? -1 : m->ni / 6;
     for (int k = 0; k < s->n_objects && k < CT_SCENE_MAX_OBJECTS; k++) {
         const ct_scene_object *o = &s->object[k];
         int x0 = 100000, x1 = -100000, bottom = -100000;
