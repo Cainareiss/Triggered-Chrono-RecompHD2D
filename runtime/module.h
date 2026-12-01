@@ -68,7 +68,8 @@ enum {                       /* ct_scene.flags */
                                     must not add live camera input on top of it */
     CT_SCENE_EXACT_2D = 1 << 1,  /* staging is not represented by ct_scene (Mode 7, HDMA,
                                     mixed video modes...): preserve the console frame */
-    CT_SCENE_BATTLE_WIDE = 1 << 2, /* every captured battle BG has distinct horizontal map pages */
+    CT_SCENE_BATTLE_WIDE = 1 << 2, /* the captured battle map can extend past the 4:3 frame */
+    CT_SCENE_BATTLE_OBJECTS_VALID = 1 << 3, /* battle OAM fits the actor snapshot used for 3D */
 };
 
 enum {                       /* ct_scene_cell.cls: what the cell is to walk on */

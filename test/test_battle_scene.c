@@ -52,15 +52,25 @@ int main(void)
     s3d_mesh_free(&map); s3d_mesh_free(&spr);
     p.bgLayer[1].hScroll++;
     assert(!ct_battle_scene_capture(&s,&p) && !s.map_w && !s.cells);
+    setup();
+    p.bgLayer[0].tilemapWider = p.bgLayer[1].tilemapWider = 0;
+    assert(ct_battle_scene_capture(&s, &p));
+    assert(s.flags & CT_SCENE_BATTLE_WIDE);
+    /* A 32-tile map wraps at column 32 instead of reading a second page. */
+    assert(s.layer[0].tiles[8 * CT_SCENE_STRIDE + 0] ==
+           p.vram[0x1000 + ((31 * 32 + 24) & 0x3ff)]);
     setup(); p.mode=7; assert(!ct_battle_scene_capture(&s,&p));
     setup(); p.bgLayer[0].bigTiles=1; assert(!ct_battle_scene_capture(&s,&p));
     setup(); p.screenWindowed[0]=1; assert(!ct_battle_scene_capture(&s,&p));
     setup(); p.mosaicEnabled=1; assert(!ct_battle_scene_capture(&s,&p));
     setup(); p.forcedBlank=1; assert(!ct_battle_scene_capture(&s,&p));
     setup();
-    /* More pieces than the ABI can describe must fall back, not drop parts. */
+    /* More pieces than the ABI can describe disables 3D actors, while the
+       background snapshot remains usable for the adaptive 16:9 compositor. */
     for(int i=0;i<17;i++) {p.oam[2*i]=32|(40<<8);p.oam[2*i+1]=0;}
-    assert(!ct_battle_scene_capture(&s,&p));
+    assert(ct_battle_scene_capture(&s,&p));
+    assert(s.map_w == 24 && s.cells && (s.flags & CT_SCENE_BATTLE_WIDE));
+    assert(!(s.flags & CT_SCENE_BATTLE_OBJECTS_VALID) && s.n_objects == 0);
 
     s3d_gate gate={0}; s.mode=CT_SCENE_FIELD; s.map_id=7;
     for(int i=0;i<11;i++) assert(!s3d_gate_step(&gate,&s,1,1));

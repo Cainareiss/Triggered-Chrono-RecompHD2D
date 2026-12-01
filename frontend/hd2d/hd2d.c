@@ -3065,10 +3065,17 @@ static void flat_side_sprites(const ct_scene *sc, const sched_ppu_state *st)
 {
     uint8_t owned[128] = {0};
     memset(flat_frame.obj, 0, sizeof flat_frame.obj);
-    for (int k = 0; k < sc->n_objects && k < CT_SCENE_MAX_OBJECTS; k++) {
-        const ct_scene_object *obj = &sc->object[k];
-        for (int p = 0; p < obj->n_pieces && p < CT_SCENE_MAX_PIECES; p++)
-            owned[obj->piece[p] & 127] = 1;
+    if (sc->mode == CT_SCENE_BATTLE && !(sc->flags & CT_SCENE_BATTLE_OBJECTS_VALID)) {
+        /* The console composite remains authoritative in the 4:3 center.
+           On the new side strips, read raw OAM so crowded battles still show
+           sprites whose grouping exceeded the 3D actor snapshot capacity. */
+        memset(owned, 1, sizeof owned);
+    } else {
+        for (int k = 0; k < sc->n_objects && k < CT_SCENE_MAX_OBJECTS; k++) {
+            const ct_scene_object *obj = &sc->object[k];
+            for (int p = 0; p < obj->n_pieces && p < CT_SCENE_MAX_PIECES; p++)
+                owned[obj->piece[p] & 127] = 1;
+        }
     }
     /* A piece crossing an edge has the exact palette, flips and priority
        in OAM. Never unfold the parked X=256 sprites as a right-hand cast. */
@@ -3208,8 +3215,13 @@ static int flat_matches_lines(const ct_scene *sc, const sched_ppu_state *st,
     for (int y = 0; y < SCHED_HEIGHT; y++) {
         const sched_flat_line *r = &st->flat_lines[y];
         if (!r->brightness) continue;
-        if (!r->valid || !(r->main & 3) || (r->math && (r->math & 16)) ||
-            (r->math && r->add_sub && (r->sub & ~4))) return 0;
+        if (!r->valid || !(r->main & 3) ||
+            (r->math && (r->math & 16)) || (r->math && r->add_sub && (r->sub & ~4))) return 0;
+        if (r->windowed && sc->mode != CT_SCENE_BATTLE) return 0;
+        /* Battle UI windows stay anchored to the original 4:3 image. Keep
+           that center untouched and continue the stage background into the
+           side strips instead of rejecting the entire widescreen. */
+        if (r->windowed && sc->mode == CT_SCENE_BATTLE) continue;
         int overlay = r->math && r->add_sub && (r->sub & 4);
         if (overlay && (sc->mode != CT_SCENE_FIELD ||
             !sc->layer[2].present || !sc->layer[2].tiles || sc->layer[2].bpp != 2)) return 0;
@@ -3404,9 +3416,14 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
     int matches = have_scene && (s->scene3d || flat_candidate) &&
                   s3d_scene_matches_console(sc, bgrx, layers, st, ui_z) &&
                   !s3d_has_color_math(layers);
-    int safe3 = s->scene3d && matches;
+    int battle_objects_valid = !battle || (sc->flags & CT_SCENE_BATTLE_OBJECTS_VALID);
+    int safe3 = s->scene3d && matches && battle_objects_valid;
     int flat_safe = flat_candidate && !safe3 && flat_layers_supported(sc, layers, st, ui_z) &&
                     (st->flat_lines ? flat_matches_lines(sc, st, bgrx, layers) : matches);
+    /* Battle scene windows can be transiently invalid at entry. The native
+       4:3 frame remains untouched, so once its BG mapping is valid require
+       the normal 12 stable frames without the field gate's 45-frame delay. */
+    if (battle && flat_safe) flat_gate.cooldown = 0;
     if (s3d_gate_step(&flat_gate, sc, flat_safe, !offscreen))
         flat_wide_active = flat_map_frame(sc, st, bgrx, layers, behind, behind_layers);
     int sw = flat_wide_active ? FLAT_WIDTH : SCHED_WIDTH;

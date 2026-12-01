@@ -106,9 +106,8 @@ static void test_field_color_math(void)
     memcpy(layers, original_layers, sizeof layers);
 }
 
-/* The captured viewport begins at SNES tile 8. Tile 4 is to its
-   left in the actual 64-tile BG. A 32-tile hardware map wraps into
-   the opposite edge instead and must not be shown as a wider stage. */
+/* The captured viewport begins at SNES tile 8. A 64-tile BG reveals its
+   adjacent VRAM page. A 32-tile BG follows the PPU's horizontal wrap. */
 static void test_flat_battle(void)
 {
     static Ppu ppu;
@@ -207,8 +206,66 @@ static void test_flat_battle(void)
 
     ppu.bgLayer[0].tilemapWider = 0;
     assert(ct_battle_scene_capture(&s, &ppu));
+    assert(s.flags & CT_SCENE_BATTLE_WIDE);
+    hd2d_set_aspect(HD2D_ASPECT_4_3);
+    warm();
+    render(narrow);
+    hd2d_set_aspect(HD2D_ASPECT_WIDE);
+    warm();
     render(wide);
-    assert(!hd2d_widescreen_active());
+    assert(hd2d_widescreen_active());
+    int left_pixels = 0, right_pixels = 0;
+    for (int y = 40; y < 320; y++) {
+        for (int x = 0; x < 80; x++) {
+            const uint8_t *p = &wide[4 * (y * OW + x)];
+            left_pixels += !!(p[0] | p[1] | p[2]);
+        }
+        for (int x = OW - 80; x < OW; x++) {
+            const uint8_t *p = &wide[4 * (y * OW + x)];
+            right_pixels += !!(p[0] | p[1] | p[2]);
+        }
+        assert(!memcmp(&narrow[4 * (y * OW + 80)], &wide[4 * (y * OW + 80)], 480 * 4));
+    }
+    assert(left_pixels > 100 && right_pixels > 100);
+
+    /* Crowded combat OAM can exceed the actor grouping limit. The map still
+       expands, and the raw OAM piece crossing the left seam remains visible. */
+    for (int e = 0; e < 128; ++e) ppu.oam[2 * e] = 0xe000;
+    memset(&ppu.oam[256], 0, 16);
+    for (int i = 0; i < 17; ++i) {
+        ppu.oam[2 * i] = (40u << 8) | 252u;
+        ppu.oam[2 * i + 1] = 0x3001;
+        ppu.oam[256 + i / 8] |= (uint16_t)(1u << (2 * (i % 8)));
+    }
+    for (int i = 128; i < 144; ++i) ppu.cgram[i] = 0x7fff;
+    s.obj_chr[0] = 0x4000;
+    for (int i = 16; i < 32; ++i) ppu.vram[0x4000 + i] = 0xffff;
+    assert(ct_battle_scene_capture(&s, &ppu));
+    assert(s.flags & CT_SCENE_BATTLE_WIDE);
+    assert(!(s.flags & CT_SCENE_BATTLE_OBJECTS_VALID) && s.n_objects == 0);
+    hd2d_set_battle_mode(HD2D_BATTLE_HD);
+    warm();
+    render(wide);
+    assert(hd2d_widescreen_active());
+
+    /* Windowed battle UI lines remain in the center. They must not cancel
+       the background extension into the outer 16:9 strips. */
+    static sched_flat_line lines[SCHED_HEIGHT];
+    for (int y = 0; y < SCHED_HEIGHT; ++y) {
+        lines[y] = (sched_flat_line){.brightness=15, .main=1, .valid=1,
+            .windowed=(uint8_t)(y >= 160)};
+        lines[y].h[0] = ppu.bgLayer[0].hScroll;
+        lines[y].v[0] = ppu.bgLayer[0].vScroll;
+        lines[y].chr[0] = ppu.bgLayer[0].tileAdr;
+        lines[y].map[0] = ppu.bgLayer[0].tilemapAdr;
+        lines[y].wider = ppu.bgLayer[0].tilemapWider;
+        lines[y].higher = ppu.bgLayer[0].tilemapHigher;
+    }
+    st.flat_lines = lines;
+    warm();
+    render(wide);
+    assert(hd2d_widescreen_active());
+    st.flat_lines = NULL;
 }
 
 /* This object has no OAM entries. The only source of its cyan silhouette

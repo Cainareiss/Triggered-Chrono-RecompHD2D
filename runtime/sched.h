@@ -135,7 +135,9 @@ const sched_vmem *sched_prov_mem(void);
    forced blank or already configured for the following frame. */
 typedef struct {
     uint16_t h[3], v[3], chr[3], map[3], fixed_color;
-    uint8_t wider, higher, brightness, main, sub, math, subtract, half, add_sub;
+    /* windowed is separate from valid so the battle compositor can retain
+       the centered console UI while extending only the stage background. */
+    uint8_t wider, higher, brightness, main, sub, math, subtract, half, add_sub, windowed;
     uint8_t valid;
 } sched_flat_line;
 void sched_set_flat_capture(int on);

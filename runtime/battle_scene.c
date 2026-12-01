@@ -80,7 +80,7 @@ int ct_battle_scene_capture(ct_scene *s, const Ppu *p)
     /* Clear stale exploration data even when the snapshot is rejected. */
     s->map_w = s->map_h = 0; s->n_objects = 0; s->player = 0xff;
     s->cells = NULL;
-    s->flags &= (uint8_t)~CT_SCENE_BATTLE_WIDE;
+    s->flags &= (uint8_t)~(CT_SCENE_BATTLE_WIDE | CT_SCENE_BATTLE_OBJECTS_VALID);
     memset(s->layer, 0, sizeof s->layer);
     if (!p || s->mode != CT_SCENE_BATTLE || !s->oam || !s->vram ||
         p->mode != 1 || p->forcedBlank || !(p->screenEnabled[0] & 3) ||
@@ -89,11 +89,9 @@ int ct_battle_scene_capture(ct_scene *s, const Ppu *p)
     unsigned hx = p->bgLayer[first].hScroll & 7u;
     unsigned vy = (p->bgLayer[first].vScroll + 1u) & 7u;
     uint32_t hash = 2166136261u;
-    int wide = 1;
     for (int l = 0; l < 2; l++) {
         const BgLayer *b = &p->bgLayer[l];
         if (!(p->screenEnabled[0] & (1 << l))) continue;
-        if (!b->tilemapWider) wide = 0;
         /* A shared fine scroll is required by ct_scene's single camera. */
         if (b->bigTiles || (b->hScroll & 7u) != hx ||
             ((b->vScroll + 1u) & 7u) != vy) return 0;
@@ -114,12 +112,20 @@ int ct_battle_scene_capture(ct_scene *s, const Ppu *p)
     }
     s->camera_x = MARGIN + (int)hx; s->camera_y = MARGIN + (int)vy;
     s->cell_px = 16; s->wrap = 0;
-    if (!objects(s)) { memset(s->layer, 0, sizeof s->layer); s->n_objects = 0; return 0; }
+    /* OAM can contain more independent pieces than the 3D actor ABI supports.
+       Keep the readable background snapshot for adaptive 16:9, while leaving
+       actor reconstruction disabled for this battle frame. */
+    int have_objects = objects(s);
+    if (!have_objects) s->n_objects = 0;
     if (hash != last_hash || !generation) { last_hash = hash; generation++; }
     memset(cells, 0, sizeof cells);
     for (int y = 0; y < MH; y++)
         for (int x = 0; x < MW; x++) cells[y * CT_SCENE_MAX_CELLS + x].cls = CT_CELL_FLOOR;
-    if (wide) s->flags |= CT_SCENE_BATTLE_WIDE;
+    /* The captured viewport has enough tilemap context for the 16:9 strips.
+       A 32-tile BG repeats horizontally by SNES design. A 64-tile BG reads
+       its second VRAM page above, so both map layouts can be extended safely. */
+    s->flags |= CT_SCENE_BATTLE_WIDE;
+    if (have_objects) s->flags |= CT_SCENE_BATTLE_OBJECTS_VALID;
     s->map_w = MW; s->map_h = MH; s->cells = cells; s->map_generation = generation;
     return 1;
 }

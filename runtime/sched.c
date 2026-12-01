@@ -45,11 +45,10 @@ static void capture_flat_line(const Ppu *p, sched_flat_line *r)
         .main = p->screenEnabled[0], .sub = p->screenEnabled[1],
         .math = p->preventMathMode == 3 ? 0 : p->mathEnabled,
         .add_sub = p->addSubscreen, .subtract = p->subtractColor, .half = p->halfColor,
+        .windowed = (uint8_t)(p->screenWindowed[0] | p->screenWindowed[1]),
         .fixed_color = (uint16_t)(p->fixedColorR | p->fixedColorG << 5 | p->fixedColorB << 10),
         .valid = p->mode == 1 && !p->clipMode &&
                  (!p->mathEnabled || p->preventMathMode == 0 || p->preventMathMode == 3) &&
-                 !(p->screenWindowed[0] & p->screenEnabled[0]) &&
-                 !(p->screenWindowed[1] & p->screenEnabled[1]) &&
                  !(p->mosaicEnabled & (p->screenEnabled[0] | p->screenEnabled[1]) & 7),
     };
     for (int k = 0; k < 3; k++) {
