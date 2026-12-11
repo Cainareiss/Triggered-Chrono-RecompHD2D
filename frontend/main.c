@@ -1151,7 +1151,11 @@ static void settings_load(void)
 static void settings_save(void)
 {
     char *path = settings_path();
-    FILE *f = path ? fopen(path, "w") : NULL;
+    char *temp = path ? malloc(strlen(path) + sizeof ".tmp") : NULL;
+    if (temp)
+        sprintf(temp, "%s.tmp", path);
+    FILE *f = temp ? fopen(temp, "w") : NULL;
+    int saved = 0;
     if (f) {
         /* port: the registry's keys (settings.h): preset, aspect,
            fullscreen, coop, gyro, gyro_strength, steam_hidapi, volume, ... */
@@ -1174,8 +1178,16 @@ static void settings_save(void)
             fprintf(f, "renderer=%s\n", renderer_saved ? "hd2d" : "plain");
         bindings_write(bindings_current(), f);   /* port: back buttons, keys */
         qol_settings_write(f);   /* port: QOL */
-        fclose(f);
+        int complete = !ferror(f);
+        if (fclose(f) == 0 && complete)
+            saved = rename(temp, path) == 0;
     }
+    if (!saved) {
+        if (temp)
+            remove(temp);
+        osd("Nao foi possivel salvar as configuracoes");
+    }
+    free(temp);
     free(path);
 }
 
@@ -1544,7 +1556,7 @@ static void set_ps5_display(void *u, int v)
         /* An explicit resolution choice requests native 3D pixels too.
            A lower manual scale can still be chosen afterwards for speed. */
         hd2d_set_render_scale(1.0f);
-        osd("Resolucao salva; feche e reabra o jogo para aplicar");
+        osd("Feche e reabra o jogo para aplicar a resolucao");
     }
 }
 static const char *ps5_output_text(void *u, char *buf, size_t n)

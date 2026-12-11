@@ -310,6 +310,12 @@ int main(void) {
     bounds(narrow,2,a);bounds(wide,2,b);
     for(int i=0;i<4;i++)assert(abs(a[i]-b[i])<=1); /* central geometry same scale AND location */
     bounds(wide,1,b);assert(b[2]>=b[0]&&b[2]<80); /* new blue geometry in added margin */
+    for(int y=180;y<196;y++)for(int x=100;x<156;x++)layers[y*SCHED_WIDTH+x]|=8;
+    render(wide);
+    assert(hd2d_widescreen_active());
+    bounds(narrow,0,a);bounds(wide,0,b);assert(!memcmp(a,b,sizeof a));
+    bounds(wide,1,b);assert(b[2]>=b[0]&&b[2]<80);
+    for(int y=180;y<196;y++)for(int x=100;x<156;x++)layers[y*SCHED_WIDTH+x]&=~8;
     test_side_actor();
     /* HD text and replacement glass panels also use console coordinates. */
     uint8_t text[16]={0,255,255,255, 0,255,255,255, 0,255,255,255, 0,255,255,255};

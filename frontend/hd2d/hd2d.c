@@ -465,7 +465,12 @@ static const settings presets[HD2D_PRESETS] = {
 static const char *const preset_names[HD2D_PRESETS] = {"off",  "subtle", "hd2d",
                                                         "deck", "hd2d3d", "deck3d"};
 
-static int cur_preset = HD2D_FULL, debug_view, aspect_mode, timing;
+#ifdef CT_PS5_GL
+static int cur_preset = HD2D_3D, aspect_mode = HD2D_ASPECT_WIDE;
+#else
+static int cur_preset = HD2D_FULL, aspect_mode;
+#endif
+static int debug_view, timing;
 /* Eased across frames by hd2d_render (scene brightness, ground share). */
 static float dark_amt = 0.5f, field_amt = 1.0f;
 
@@ -501,7 +506,11 @@ typedef struct {
 static int wide_active, flat_wide_active;
 int hd2d_widescreen_active(void) { return wide_active || flat_wide_active; }
 void hd2d_set_timing(int on) { timing = on; }
+#ifdef CT_PS5_GL
+static int battle_mode = HD2D_BATTLE_3D;
+#else
 static int battle_mode = HD2D_BATTLE_HD;
+#endif
 static int battle_status;
 static s3d_gate scene_gate, flat_gate;
 void hd2d_set_battle_mode(int mode)
@@ -3296,11 +3305,14 @@ static int flat_map_frame(const ct_scene *sc, const sched_ppu_state *st, const u
     return flat_targets_ready();
 }
 
-static int s3d_has_color_math(const uint8_t *layers)
+static int s3d_has_scene_color_math(const uint8_t *layers, int ui_z)
 {
     if (layers)
         for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT; k++)
-            if (layers[k] & 8u)
+            /* ui3d.frag copies the console's final UI colours. Blending in
+               those pixels requires no reconstruction of the 3D scene. */
+            if ((layers[k] & 8u) &&
+                !((layers[k] >> 4) == ui_z && (layers[k] & 7u) < 4))
                 return 1;
     return 0;
 }
@@ -3403,7 +3415,7 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
                          !g.pack_on;
     int matches = have_scene && (s->scene3d || flat_candidate) &&
                   s3d_scene_matches_console(sc, bgrx, layers, st, ui_z) &&
-                  !s3d_has_color_math(layers);
+                  !s3d_has_scene_color_math(layers, ui_z);
     int safe3 = s->scene3d && matches;
     int flat_safe = flat_candidate && !safe3 && flat_layers_supported(sc, layers, st, ui_z) &&
                     (st->flat_lines ? flat_matches_lines(sc, st, bgrx, layers) : matches);
