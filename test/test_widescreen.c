@@ -161,6 +161,18 @@ static void test_flat_battle(void)
     assert(hd2d_widescreen_active());
     assert_flat_landmarks();
 
+    /* Battle preference is independent of the field look. A successful
+       battle diorama should retain the wide tilemap even across HUD draws. */
+    hd2d_set_preset(HD2D_OFF);
+    hd2d_set_battle_mode(HD2D_BATTLE_3D);
+    warm();
+    for (int frame = 0; frame < 8; ++frame) {
+        layers[180*SCHED_WIDTH+100] ^= 8u;
+        render(wide);
+        assert(hd2d_battle_status() == 3);
+        assert(hd2d_widescreen_active());
+    }
+    hd2d_set_preset(HD2D_FULL);
     hd2d_set_battle_mode(HD2D_BATTLE_ORIGINAL);
     hd2d_set_aspect(HD2D_ASPECT_4_3);
     render(narrow);

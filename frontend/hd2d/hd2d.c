@@ -3356,7 +3356,8 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
         s = &presets[HD2D_OFF];
     if (battle && battle_mode == HD2D_BATTLE_ORIGINAL)
         s = &presets[HD2D_OFF];
-    else if (battle && s->effects) {
+    else if (battle && !s3d_scene_exact_2d(g.s3.scene) && !(st && st->mode == 7) &&
+             (s->effects || battle_mode == HD2D_BATTLE_3D)) {
         battle_settings = battle_mode == HD2D_BATTLE_3D ? presets[HD2D_3D] : *s;
         battle_settings.scene3d = battle_mode == HD2D_BATTLE_3D;
         s = &battle_settings;
@@ -3417,9 +3418,11 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
                   s3d_scene_matches_console(sc, bgrx, layers, st, ui_z) &&
                   !s3d_has_scene_color_math(layers, ui_z);
     int safe3 = s->scene3d && matches;
-    int flat_safe = flat_candidate && !safe3 && flat_layers_supported(sc, layers, st, ui_z) &&
+    int want3 = s3d_gate_step(&scene_gate, sc, safe3, !offscreen);
+    int flat_safe = flat_candidate && flat_layers_supported(sc, layers, st, ui_z) &&
                     (st->flat_lines ? flat_matches_lines(sc, st, bgrx, layers) : matches);
-    if (s3d_gate_step(&flat_gate, sc, flat_safe, !offscreen))
+    /* Keep valid map margins available while the diorama reacquires the scene. */
+    if (s3d_gate_step(&flat_gate, sc, flat_safe, !offscreen) && !want3)
         flat_wide_active = flat_map_frame(sc, st, bgrx, layers, behind, behind_layers);
     int sw = flat_wide_active ? FLAT_WIDTH : SCHED_WIDTH;
     /* Uploads. */
@@ -3467,7 +3470,6 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
     /* The 3D diorama is allowed only when its map agrees with the console's
        visible BG pixels. A missing or mismatched scene goes straight to 2D;
        fading an old 3D frame would briefly show the wrong map. */
-    int want3 = s3d_gate_step(&scene_gate, sc, safe3, !offscreen);
     battle_status = !battle ? 0 : !s->effects ? 1 : want3 ? 3 : 2;
     int focus_change = 0;
     float aperture = s3d_focus_step(&g.s3.focus, sc, want3, &focus_change);
@@ -3476,9 +3478,14 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
     g.s3.amt = s->scene3d && want3 ? fminf(g.s3.amt + S3D_FADE_STEP, 1.0f) : 0.0f;
     float amt3 = g.s3.amt;
     int world2d = sc && sc->mode == CT_SCENE_WORLD;
+    /* A wide scene switches at full opacity so the 4:3 transition frame
+       cannot pulse between two validated widescreen presentations. */
+    if (want3 && aspect_mode == HD2D_ASPECT_WIDE)
+        amt3 = g.s3.amt = 1.0f;
     if (aspect_mode == HD2D_ASPECT_WIDE && want3 && amt3 >= 1.0f &&
         !debug_view && !(sc->flags & CT_SCENE_SCRIPTED) &&
-        (sc->mode == CT_SCENE_FIELD || sc->mode == CT_SCENE_WORLD) &&
+        (sc->mode == CT_SCENE_FIELD || sc->mode == CT_SCENE_WORLD ||
+         (battle && (sc->flags & CT_SCENE_BATTLE_WIDE))) &&
         ow * 3 > oh * 4 && !s3d_update(sc)) {
         int x0, z0, x1, z1;
         s3d_map_bounds(&x0, &z0, &x1, &z1);
@@ -3491,7 +3498,7 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
         float lens = (user_cards && g.s3.fov > 14.0f ? 14.0f : g.s3.fov) * 3.14159265f / 360.0f;
         float far_angle = fminf(1.45f, angle + lens);
         float needed = 256.0f * (4.0f / 3.0f) / zoom * cosf(angle) / cosf(far_angle);
-        int room_ok = sc->mode == CT_SCENE_WORLD ||
+        int room_ok = battle || sc->mode == CT_SCENE_WORLD ||
                       (x1 - x0 >= needed + 16.0f && z1 > z0 && fabsf(extra_yaw) < 0.01f);
         if (room_ok) {
             /* Grow horizontally at the OLD height, including on a narrower
@@ -3561,6 +3568,17 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
             post(s, px, py, pw, ph, ow, oh, offscreen, 0.0f, s->dof_tilt * 0.25f * scene_amt,
                  0.9f * scene_amt, osd_alpha, 1, amt3, aperture);
     }
+#ifdef CT_PS5_TITLE
+    if (!offscreen && (g.frame == 1 || g.frame % 60 == 0)) {
+        extern void ct_title_render_status(const char *);
+        char status[256];
+        snprintf(status, sizeof status,
+                 "frame=%u drawable=%dx%d scene=%d map=%d preset=%d battle=%d gpu3d=%d valid_scene=%d matches=%d rendered3d=%d wide=%d\n",
+                 (unsigned)g.frame, ow, oh, sc ? (int)sc->mode : -1, sc ? (int)sc->map_id : -1,
+                 cur_preset, battle, g.s3.ok, have_scene, matches, g.s3.amt > 0.0f, hd2d_widescreen_active());
+        ct_title_render_status(status);
+    }
+#endif
     prof.frame[prof.slot] = g.frame;
     prof.submit_ms[prof.slot] = ms_since(tc);
 

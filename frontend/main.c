@@ -3379,6 +3379,14 @@ static int open_window(const char *title, int scale, int fullscreen)
     }
     Uint32 wflags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI |
                     (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+#ifdef CT_PS5_GL
+    SDL_DisplayMode current;
+    if (SDL_GetCurrentDisplayMode(0, &current) == 0) {
+        ww = current.w;
+        wh = current.h;
+    }
+    wflags = SDL_WINDOW_SHOWN;
+#endif
     if (hd2d_mode) {
         /* OpenGL 3.3 core, else OpenGL ES 3.0. */
         static const struct { int profile, major, minor, gles; } want_gl[] = {
@@ -3664,6 +3672,8 @@ int main(int argc, char **argv)
     if (ps5_display > 0 && hd2d_render_scale() <= 0.0f)
         hd2d_set_render_scale(1.0f);   /* native pixels; manual lower scale is preserved */
     SDL_setenv("CT_PS5_DISPLAY_HEIGHT", ps5_display_values[ps5_display], 1);   /* before SDL_Init */
+    SDL_SetHint("SH_PS5_DISPLAY_MODE", ps5_display == 2 ? "3840x2160@60" :
+                ps5_display == 1 ? "2560x1440@60" : "1920x1080@60");
     /* port: the renderer's per-pass timings, every 30th frame, while the
        3D diorama's speed on the console is being tuned (docs/HD2D.md) */
     setenv("CT_HD2D_PROFILE", "/data/ct-recomp/hd2d-profile.txt", 0);

@@ -67,7 +67,11 @@ rm -f "$app/sce_sys/pic0.dds" "$app/sce_sys/pic1.dds" "$app/sce_sys/snd0.at9" \
     "$app/sce_sys/background-source.png" "$app/sce_sys/launch-background-source.png"
 cp "$src/packaging/ps5/icon0-hd2d.png" "$app/sce_sys/icon0.png"
 # Generate both launcher backgrounds from the tracked artwork.
-python3 "$src/packaging/ps5/make_background.py" "$app/sce_sys"
+if [ -n "${CT_TITLE_ART_DIR:-}" ]; then
+    cp "$CT_TITLE_ART_DIR/pic0.dds" "$CT_TITLE_ART_DIR/pic1.dds" "$app/sce_sys/"
+else
+    python3 "$src/packaging/ps5/make_background.py" "$app/sce_sys"
+fi
 mkdir -p "$app/src" "$app/vendor/lib"
 cp "$here/title.c" "$app/src/title.c"
 cp "$GL_SRC/native-app/runtime_shims.c" "$app/src/runtime_shims.c"
@@ -110,7 +114,7 @@ import json
 from pathlib import Path
 p = Path("sce_sys/param.json")
 s = json.loads(p.read_text())
-s["contentVersion"] = "01.000.010"
+s["contentVersion"] = "01.000.012"
 p.write_text(json.dumps(s, indent=2) + "\n")
 PYVERSION
 printf '#define CT_IMPORTS(X)\n' > src/imports.gen.h

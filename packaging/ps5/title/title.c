@@ -625,6 +625,18 @@ static void kwrite(int fd, const char *s)
     sceKernelWrite(fd, s, k_strlen(s));
 }
 
+void ct_title_render_status(const char *s)
+{
+    static unsigned lines;
+    int flags = O_WRONLY | O_CREAT | (lines % 1800 == 0 ? O_TRUNC : O_APPEND);
+    int fd = sceKernelOpen("/data/ct-recomp/render-r12.log", flags, 0666);
+    if (fd >= 0) {
+        kwrite(fd, s);
+        sceKernelClose(fd);
+        ++lines;
+    }
+}
+
 static void khex(char *out, uintptr_t v)
 {
     static const char hex[] = "0123456789abcdef";
@@ -650,6 +662,7 @@ static int bound(const void *p)
 __attribute__((constructor)) static void ct_title_check_imports(void)
 {
     sceKernelMkdir("/data/ct-recomp", 0777);
+    ct_title_render_status("CT5 r12: inicio do titulo\n");
     int fd = sceKernelOpen("/data/ct-recomp/imports.log", O_WRONLY | O_CREAT | O_TRUNC, 0666);
     size_t bad = 0, total = sizeof imports / sizeof *imports;
     for (size_t k = 0; k < total; k++) {
